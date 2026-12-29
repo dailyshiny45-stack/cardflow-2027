@@ -1,0 +1,546 @@
+import 'dart:math' as math;
+
+import '../core/constants/categories.dart';
+import '../core/utils/formatters.dart';
+import '../models/analytics_summary.dart';
+import '../models/card_transaction.dart';
+import '../models/planner_config.dart';
+
+class SavingsPlanResult {
+  const SavingsPlanResult({
+    required this.income,
+    required this.rent,
+    required this.autoFixedSum,
+    required this.fixedExRent,
+    required this.fixedBreakdownRows,
+    required this.autoGrocery,
+    required this.expectedGrocery,
+    required this.janChoices,
+    required this.activeMode,
+    required this.monthlyRows,
+    required this.sumRent,
+    required this.sumFixed,
+    required this.sumInst,
+    required this.sumGrocery,
+    required this.sumOd,
+    required this.sumExp,
+    required this.sumLeft,
+    required this.janLumpsumEst,
+    required this.janInst,
+    required this.janTotalCardBill,
+    required this.janPayFromWindfall,
+    required this.overdraftMonthlyInt,
+    required this.janCardRemainAfterWindfall,
+    required this.minLivingJan,
+    required this.maxLivingJan,
+    required this.revPayA,
+    required this.instPayA,
+    required this.saveA,
+    required this.netGainA,
+    required this.revPayB,
+    required this.janCardHelpB,
+    required this.emergencyB,
+    required this.netGainB,
+    required this.netGainC,
+    required this.overdraftCostYear,
+    required this.febDecRows,
+    required this.savings2027Final,
+    required this.avgFebDec,
+    required this.gapToTarget,
+  });
+
+  final int income;
+  final int rent;
+  final int autoFixedSum;
+  final int fixedExRent;
+  final List<FixedBreakdownEntry> fixedBreakdownRows;
+  final int autoGrocery;
+  final int expectedGrocery;
+  final List<JanChoiceSummary> janChoices;
+  final String activeMode;
+  final List<MonthlyPlanRow> monthlyRows;
+  final int sumRent;
+  final int sumFixed;
+  final int sumInst;
+  final int sumGrocery;
+  final int sumOd;
+  final int sumExp;
+  final int sumLeft;
+
+  final int janLumpsumEst;
+  final int janInst;
+  final int janTotalCardBill;
+  final int janPayFromWindfall;
+  final int overdraftMonthlyInt;
+  final int janCardRemainAfterWindfall;
+  final int minLivingJan;
+  final int maxLivingJan;
+
+  final int revPayA;
+  final int instPayA;
+  final int saveA;
+  final int netGainA;
+  final int revPayB;
+  final int janCardHelpB;
+  final int emergencyB;
+  final int netGainB;
+  final int netGainC;
+  final int overdraftCostYear;
+
+  final List<FebDecSavingRow> febDecRows;
+  final int savings2027Final;
+  final int avgFebDec;
+  final int gapToTarget;
+}
+
+class FixedBreakdownEntry {
+  const FixedBreakdownEntry({
+    required this.category,
+    required this.names,
+    required this.total,
+  });
+
+  final String category;
+  final List<String> names;
+  final int total;
+}
+
+class AnalyticsService {
+  static AnalyticsSummary computeAnalytics(
+    List<CardTransaction> txs,
+    PlannerConfig config,
+  ) {
+    var lumpsum = 0;
+    var instCurrentMonth = 0;
+    var instRemainingTotal = 0;
+    var revolvingTotal = 0;
+    final catTotals = <String, int>{};
+    final cardTotals = <String, int>{};
+    final merchantMap = <String, _MerchantAcc>{};
+    final installments = <ActiveInstallment>[];
+    final recurringItems = <CardTransaction>[];
+
+    for (final tx in txs) {
+      final amt = tx.amount;
+      if (tx.payType == '리볼빙') {
+        revolvingTotal += amt;
+      } else if (tx.payType == '할부') {
+        instCurrentMonth += amt;
+        final totalM = math.max(2, tx.instTotal);
+        final currM = math.min(totalM, math.max(1, tx.instCurrent));
+        final remMonths = math.max(0, totalM - currM);
+        final remAmount = amt * remMonths;
+        instRemainingTotal += remAmount;
+        installments.add(
+          ActiveInstallment(
+            tx: tx,
+            totalM: totalM,
+            currM: currM,
+            remMonths: remMonths,
+            remAmount: remAmount,
+          ),
+        );
+      } else {
+        lumpsum += amt;
+      }
+
+      if (tx.payType != '리볼빙') {
+        catTotals[tx.category] = (catTotals[tx.category] ?? 0) + amt;
+        cardTotals[tx.cardName] = (cardTotals[tx.cardName] ?? 0) + amt;
+        final acc = merchantMap.putIfAbsent(
+          tx.merchant,
+          () => _MerchantAcc(tx.merchant, tx.category),
+        );
+        acc.count += 1;
+        acc.total += amt;
+      }
+
+      if (tx.isRecurring && tx.payType != '리볼빙') {
+        recurringItems.add(tx);
+      }
+    }
+
+    // 2027 Jan (m=1) to Dec (m=12) installment forecast assuming NO new installments
+    final monthly2027Inst = <MonthlyInstallmentForecast>[];
+    var inst2027Total = 0;
+    var lastActiveMonth = 0;
+
+    for (var m = 1; m <= 12; m++) {
+      var sum = 0;
+      final endingNames = <String>[];
+      final activeTags = <String>{};
+      for (final inst in installments) {
+        if (m <= inst.remMonths) {
+          sum += inst.tx.amount;
+          activeTags.add(classifyBrandType(inst.tx.merchant, inst.tx.category));
+          if (m == inst.remMonths) {
+            endingNames.add(inst.tx.merchant);
+          }
+        }
+      }
+      if (sum > 0) lastActiveMonth = m;
+      inst2027Total += sum;
+      monthly2027Inst.add(
+        MonthlyInstallmentForecast(
+          month: m,
+          label: '2027.${m.toString().padLeft(2, '0')}',
+          amount: sum,
+          savedVsDec: math.max(0, instCurrentMonth - sum),
+          endingNames: endingNames,
+          activeBrandTags: activeTags.toList(),
+        ),
+      );
+    }
+
+    final totalBillDec = lumpsum + instCurrentMonth;
+    final monthlyRevInterest = (revolvingTotal * (config.revolvingApr / 100) / 12).round();
+
+    // Grocery & dining calculations
+    final groceryTxs = txs
+        .where((t) => t.category == '장보기/마트' && t.payType != '리볼빙')
+        .toList();
+    final groceryTotal = groceryTxs.fold<int>(0, (s, t) => s + t.amount);
+    final diningTotal = (catTotals['외식/배달'] ?? 0) + (catTotals['카페/간식'] ?? 0);
+
+    final saveWeekly = (groceryTotal * 0.15).round();
+    final saveDelivery = (diningTotal * 0.30 * 0.55).round();
+    final saveMartCard = math.min(groceryTotal * 0.10, 20000.0).round();
+
+    final groceryMonthlySave =
+        (config.groceryCheckWeekly ? saveWeekly : 0) +
+        (config.groceryCheckDelivery ? saveDelivery : 0) +
+        (config.groceryCheckCard ? saveMartCard : 0);
+
+    final recurringTotal = recurringItems.fold<int>(0, (s, t) => s + t.amount);
+    final cutSet = config.cutRecurringIds.toSet();
+    final recurringCutMonthly = recurringItems
+        .where((t) => cutSet.contains(t.id))
+        .fold<int>(0, (s, t) => s + t.amount);
+
+    // Brand summary (쿠팡, 배민, 컬리, 외식, 넥슨)
+    const brandLabels = <String, String>{
+      '쿠팡': '쿠팡',
+      '배민': '배민',
+      '컬리': '컬리',
+      '외식': '외식 · 카페',
+      '넥슨': '넥슨 · 게임',
+    };
+    final brandSum = <String, int>{for (final k in kTrackedBrands) k: 0};
+    final brandCnt = <String, int>{for (final k in kTrackedBrands) k: 0};
+    for (final tx in txs) {
+      if (tx.payType == '리볼빙') continue;
+      final bt = classifyBrandType(tx.merchant, tx.category);
+      if (brandSum.containsKey(bt)) {
+        brandSum[bt] = brandSum[bt]! + tx.amount;
+        brandCnt[bt] = brandCnt[bt]! + 1;
+      }
+    }
+    final brandStats = kTrackedBrands
+        .map(
+          (k) => BrandStat(
+            key: k,
+            label: brandLabels[k]!,
+            sum: brandSum[k]!,
+            count: brandCnt[k]!,
+          ),
+        )
+        .toList();
+    final brandGrandTotal = brandStats.fold<int>(0, (s, b) => s + b.sum);
+
+    final merchantTop5 = merchantMap.values
+        .map(
+          (a) => MerchantStat(
+            name: a.name,
+            count: a.count,
+            total: a.total,
+            category: a.category,
+          ),
+        )
+        .toList()
+      ..sort((a, b) => b.total.compareTo(a.total));
+
+    return AnalyticsSummary(
+      lumpsum: lumpsum,
+      instCurrentMonth: instCurrentMonth,
+      instRemainingTotal: instRemainingTotal,
+      revolvingTotal: revolvingTotal,
+      totalBillDec: totalBillDec,
+      monthlyRevInterest: monthlyRevInterest,
+      catTotals: catTotals,
+      cardTotals: cardTotals,
+      merchantTop5: merchantTop5.take(5).toList(),
+      installments: installments,
+      monthly2027Inst: monthly2027Inst,
+      inst2027Total: inst2027Total,
+      lastActiveMonth: lastActiveMonth,
+      groceryTxs: groceryTxs,
+      groceryTotal: groceryTotal,
+      diningTotal: diningTotal,
+      saveWeekly: saveWeekly,
+      saveDelivery: saveDelivery,
+      saveMartCard: saveMartCard,
+      groceryMonthlySave: groceryMonthlySave,
+      recurringItems: recurringItems,
+      recurringTotal: recurringTotal,
+      recurringCutMonthly: recurringCutMonthly,
+      brandStats: brandStats,
+      brandGrandTotal: brandGrandTotal,
+    );
+  }
+
+  static SavingsPlanResult computeSavingsPlan(
+    AnalyticsSummary d,
+    PlannerConfig config,
+  ) {
+    final income = math.max(0, config.monthlyIncome);
+    final rent = math.max(0, config.monthlyRent);
+    final extraFixed = math.max(0, config.extraFixedManual);
+    final target = config.targetSavings;
+    final trimPct = config.extraTrimPct / 100.0;
+
+    // 1) Fixed expenses breakdown (excluding rent)
+    final cutSet = config.cutRecurringIds.toSet();
+    final activeRecurring = d.recurringItems.where((i) => !cutSet.contains(i.id)).toList();
+    final fixedCatMap = <String, _FixedAcc>{};
+    for (final item in activeRecurring) {
+      final cat = item.category.isNotEmpty ? item.category : '기타 고정지출';
+      final acc = fixedCatMap.putIfAbsent(cat, () => _FixedAcc());
+      acc.total += item.amount;
+      if (acc.names.length < 2) acc.names.add(item.merchant);
+    }
+    if (extraFixed > 0) {
+      fixedCatMap['직접 입력 고정비'] = _FixedAcc(total: extraFixed, names: ['보험·관리비·기타']);
+    }
+    final fixedBreakdownRows = fixedCatMap.entries
+        .map((e) => FixedBreakdownEntry(category: e.key, names: e.value.names, total: e.value.total))
+        .toList()
+      ..sort((a, b) => b.total.compareTo(a.total));
+
+    final autoFixedSum = math.max(0, d.recurringTotal - d.recurringCutMonthly);
+    final fixedExRent = autoFixedSum + extraFixed;
+
+    // 2) Expected monthly grocery
+    final autoGrocery = math.max(
+      0,
+      d.groceryTotal -
+          (config.groceryCheckWeekly ? d.saveWeekly : 0) -
+          (config.groceryCheckCard ? d.saveMartCard : 0),
+    );
+    final expectedGrocery = config.expectedGroceryMonthly > 0
+        ? config.expectedGroceryMonthly
+        : autoGrocery;
+
+    // 3) Jan choices A / B / C
+    final wAmt = math.max(0, config.windfallAmount);
+    final janCardGoal = math.max(0, config.janCardOverride);
+    final odApr = config.overdraftApr;
+    final odMonthIntFull = (wAmt * (odApr / 100) / 12).round();
+    final minOdNeeded = math.max(0, (rent + janCardGoal) - income);
+
+    final choiceA = JanChoiceSummary(
+      mode: 'A',
+      title: '선택지 A · 마통 300만 방어 + 균등상환',
+      badge: '추천 안정형',
+      desc:
+          '1월 부족분은 마통(${fmtMan(wAmt)})으로 방어, 2~12월 매달 원금 약 ${fmtMan((wAmt / 11).round())} + 이자 균등 상환',
+      janOdDraw: wAmt,
+      monthlyRepay: (wAmt / 11).round() + odMonthIntFull,
+    );
+    final choiceB = JanChoiceSummary(
+      mode: 'B',
+      title: '선택지 B · 마통 최소 인출 + 빠른 완납',
+      badge: '이자 최소화',
+      desc:
+          '수입(${fmtMan(income)})으로 먼저 결제 후 부족분 약 ${fmtMan(minOdNeeded)}만 최소 인출, 2~4월 내 빠르게 상환',
+      janOdDraw: minOdNeeded,
+      monthlyRepay: minOdNeeded > 0
+          ? (minOdNeeded / 3).round() + (minOdNeeded * (odApr / 100) / 12).round()
+          : 0,
+    );
+    final choiceC = JanChoiceSummary(
+      mode: 'C',
+      title: '선택지 C · 이자만 납부 + 12월 일시상환',
+      badge: '현금흐름형',
+      desc:
+          '마통(${fmtMan(wAmt)})으로 1월을 넘기고, 2~12월은 이자(${fmtKRW(odMonthIntFull)}/월)만 내며 저축 후 연말 정산',
+      janOdDraw: wAmt,
+      monthlyRepay: odMonthIntFull,
+    );
+
+    final choiceMap = {'A': choiceA, 'B': choiceB, 'C': choiceC};
+    final activeMode = choiceMap.containsKey(config.janChoiceMode) ? config.janChoiceMode : 'A';
+    final modeCfg = choiceMap[activeMode]!;
+
+    var sumRent = 0;
+    var sumFixed = 0;
+    var sumInst = 0;
+    var sumGrocery = 0;
+    var sumOd = 0;
+    var sumExp = 0;
+    var sumLeft = 0;
+
+    final monthlyRows = d.monthly2027Inst.map((m) {
+      final ov = config.monthlyOverrides[m.month] ?? const {};
+      final rowRent = ov['rent'] ?? rent;
+      final rowFixed = ov['fixed'] ?? fixedExRent;
+      final rowInst = ov['inst'] ?? m.amount;
+      final rowGrocery = ov['grocery'] ?? expectedGrocery;
+      final defaultOd = m.month == 1
+          ? modeCfg.janOdDraw
+          : (activeMode == 'B' && m.month > 4 ? 0 : modeCfg.monthlyRepay);
+      final rowOd = ov['od'] ?? defaultOd;
+
+      final odExpense = m.month == 1 ? 0 : rowOd;
+      final totalExp = m.month == 1
+          ? (rowRent + janCardGoal)
+          : (rowRent + rowFixed + rowInst + rowGrocery + odExpense);
+      final effectiveIncome = m.month == 1 ? (income + rowOd) : income;
+      final left = effectiveIncome - totalExp;
+
+      sumRent += rowRent;
+      sumFixed += rowFixed;
+      sumInst += rowInst;
+      sumGrocery += rowGrocery;
+      sumOd += odExpense;
+      sumExp += totalExp;
+      sumLeft += left;
+
+      return MonthlyPlanRow(
+        month: m.month,
+        label: m.label,
+        rent: rowRent,
+        fixedExRent: rowFixed,
+        inst: rowInst,
+        grocery: rowGrocery,
+        od: rowOd,
+        odExpense: odExpense,
+        totalExp: totalExp,
+        left: left,
+      );
+    }).toList();
+
+    // 4) January 2027 card bill + windfall strategies
+    final janInst = d.monthly2027Inst[0].amount;
+    final discretionaryBase = math.max(0, d.lumpsum - d.recurringTotal - d.groceryTotal);
+    final extraTrimAmt = (discretionaryBase * trimPct).round();
+    final janLumpsumEst = math.max(
+      0,
+      d.lumpsum - d.groceryMonthlySave - d.recurringCutMonthly - extraTrimAmt,
+    );
+    final janTotalCardBill = janLumpsumEst + janInst + d.monthlyRevInterest;
+
+    final isOverdraft = config.windfallSource == 'overdraft';
+    final payRatio = config.janCardPayRatio.clamp(0, 100) / 100.0;
+    final janPayFromWindfall =
+        math.min(wAmt * payRatio, (janTotalCardBill + d.revolvingTotal).toDouble()).round();
+    final overdraftMonthlyInt = isOverdraft ? (wAmt * (odApr / 100) / 12).round() : 0;
+
+    final janCardRemainAfterWindfall =
+        math.max<int>(0, janTotalCardBill - math.min<int>(janPayFromWindfall, janTotalCardBill));
+    final minLivingJan = math.max<int>(250000, expectedGrocery > 0 ? expectedGrocery : 350000);
+    final maxLivingJan = math.max<int>(
+      0,
+      income - rent - fixedExRent - janCardRemainAfterWindfall - overdraftMonthlyInt,
+    );
+
+    final revPayA = math.min(wAmt, d.revolvingTotal);
+    final remAfterRevA = wAmt - revPayA;
+    final instPayA = math.min(remAfterRevA, d.instRemainingTotal);
+    final saveA = remAfterRevA - instPayA;
+    final revIntSavedA = (revPayA * (config.revolvingApr / 100)).round();
+    final overdraftCostYear = isOverdraft ? (wAmt * (odApr / 100)).round() : 0;
+    final netGainA =
+        revIntSavedA + (instPayA * 0.04).round() + (saveA * 0.032).round() - overdraftCostYear;
+
+    final revPayB = math.min(wAmt, d.revolvingTotal);
+    final janCardHelpB = math.min(wAmt - revPayB, janTotalCardBill);
+    final emergencyB = math.max(0, wAmt - revPayB - janCardHelpB);
+    final netGainB =
+        (revPayB * (config.revolvingApr / 100)).round() +
+        (emergencyB * 0.032).round() -
+        overdraftCostYear;
+
+    final netGainC =
+        (wAmt * 0.032).round() -
+        (math.min(wAmt, d.revolvingTotal) * (config.revolvingApr / 100)).round() -
+        overdraftCostYear;
+
+    // 5) Feb-Dec monthly savings forecast
+    final febDecRows = <FebDecSavingRow>[];
+    var runningTotal = 0;
+    for (var i = 1; i < 12; i++) {
+      final m = d.monthly2027Inst[i];
+      final monthFixedTotal = rent + fixedExRent + expectedGrocery + m.amount + overdraftMonthlyInt;
+      final monthSave = math.max(0, income - monthFixedTotal);
+      runningTotal += monthSave;
+      febDecRows.add(
+        FebDecSavingRow(
+          month: m.month,
+          label: m.label,
+          inst: m.amount,
+          save: monthSave,
+          cum: runningTotal,
+        ),
+      );
+    }
+
+    final avgFebDec = (runningTotal / 11).round();
+    final gapToTarget = math.max(0, target - avgFebDec);
+
+    return SavingsPlanResult(
+      income: income,
+      rent: rent,
+      autoFixedSum: autoFixedSum,
+      fixedExRent: fixedExRent,
+      fixedBreakdownRows: fixedBreakdownRows,
+      autoGrocery: autoGrocery,
+      expectedGrocery: expectedGrocery,
+      janChoices: [choiceA, choiceB, choiceC],
+      activeMode: activeMode,
+      monthlyRows: monthlyRows,
+      sumRent: sumRent,
+      sumFixed: sumFixed,
+      sumInst: sumInst,
+      sumGrocery: sumGrocery,
+      sumOd: sumOd,
+      sumExp: sumExp,
+      sumLeft: sumLeft,
+      janLumpsumEst: janLumpsumEst,
+      janInst: janInst,
+      janTotalCardBill: janTotalCardBill,
+      janPayFromWindfall: janPayFromWindfall,
+      overdraftMonthlyInt: overdraftMonthlyInt,
+      janCardRemainAfterWindfall: janCardRemainAfterWindfall,
+      minLivingJan: minLivingJan,
+      maxLivingJan: maxLivingJan,
+      revPayA: revPayA,
+      instPayA: instPayA,
+      saveA: saveA,
+      netGainA: netGainA,
+      revPayB: revPayB,
+      janCardHelpB: janCardHelpB,
+      emergencyB: emergencyB,
+      netGainB: netGainB,
+      netGainC: netGainC,
+      overdraftCostYear: overdraftCostYear,
+      febDecRows: febDecRows,
+      savings2027Final: runningTotal,
+      avgFebDec: avgFebDec,
+      gapToTarget: gapToTarget,
+    );
+  }
+}
+
+class _MerchantAcc {
+  _MerchantAcc(this.name, this.category);
+  final String name;
+  final String category;
+  int count = 0;
+  int total = 0;
+}
+
+class _FixedAcc {
+  _FixedAcc({this.total = 0, List<String>? names}) : names = names ?? [];
+  int total;
+  final List<String> names;
+}

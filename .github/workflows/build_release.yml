@@ -1,0 +1,109 @@
+name: Build CardFlow 2027 (Windows .exe & iOS .ipa)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Windows Release (.exe zip)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Run unit & widget tests
+        run: flutter test
+
+      - name: Build Windows Release
+        run: flutter build windows --release
+
+      - name: Package Windows ZIP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "dist\CardFlow2027-Windows-x64.zip" -Force
+
+      - name: Upload Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CardFlow2027-Windows-x64
+          path: dist/CardFlow2027-Windows-x64.zip
+          retention-days: 90
+
+  build-ios-unsigned:
+    name: iOS / iPadOS Unsigned (.ipa for Sideloadly / AltStore)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build iOS Release (no codesign)
+        run: flutter build ios --release --no-codesign
+
+      - name: Package Unsigned IPA
+        run: |
+          mkdir -p dist Payload
+          cp -r build/ios/iphoneos/Runner.app Payload/Runner.app
+          zip -r -9 dist/CardFlow2027-iOS-Unsigned.ipa Payload
+          rm -rf Payload
+
+      - name: Upload iOS IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CardFlow2027-iOS-Unsigned-IPA
+          path: dist/CardFlow2027-iOS-Unsigned.ipa
+          retention-days: 90
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [ build-windows, build-ios-unsigned ]
+    if: always() && (needs.build-windows.result == 'success' || needs.build-ios-unsigned.result == 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release_assets
+          merge-multiple: true
+
+      - name: Publish Release (latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0-latest
+          name: CardFlow 2027 — Windows (.exe) & iOS (.ipa)
+          body: |
+            ## 다운로드 안내
+            - **Windows PC**: `CardFlow2027-Windows-x64.zip` 다운로드 → 압축 해제 → `cardflow_2027.exe` 실행
+              *(※ 반드시 압축 해제된 폴더 안의 `.dll`과 `data` 폴더를 함께 유지하세요)*
+            - **iPhone / iPad (Windows에서 설치 시)**: `CardFlow2027-iOS-Unsigned.ipa` 다운로드 → Sideloadly 또는 AltStore로 본인 Apple ID 서명 후 설치
+            - **동기화 설정 가이드**: 저장소의 `SYNC_AND_BUILD_GUIDE.md` 참고
+          files: release_assets/*
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

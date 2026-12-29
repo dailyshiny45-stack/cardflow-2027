@@ -1,0 +1,202 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:cardflow_2027/core/constants/categories.dart';
+import 'package:cardflow_2027/models/planner_config.dart';
+import 'package:cardflow_2027/services/analytics_service.dart';
+import 'package:cardflow_2027/services/excel_export_service.dart';
+import 'package:cardflow_2027/services/excel_parser_service.dart';
+import 'package:cp949_codec/cp949_codec.dart';
+import 'package:excel/excel.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  group('Phase 2: Korean Excel/CSV Parser & Export Service', () {
+    test('Detects header within top 30 rows, skips summary rows, parses serial dates & installments', () {
+      final xl = Excel.createExcel();
+      final s1 = xl['안내'];
+      s1.appendRow([TextCellValue('신한카드 2026년 12월 이용대금명세서 안내')]);
+
+      final s2 = xl['이용내역'];
+      for (var i = 0; i < 6; i++) {
+        s2.appendRow([TextCellValue('상단 안내문구 행 $i')]);
+      }
+      s2.appendRow([
+        TextCellValue('이용일자'),
+        TextCellValue('이용카드'),
+        TextCellValue('이용가맹점'),
+        TextCellValue('결제구분'),
+        TextCellValue('당월청구금액'),
+        TextCellValue('할부개월'),
+        TextCellValue('결제회차'),
+      ]);
+      // Excel serial date 46378 -> 2026-12-22
+      s2.appendRow([
+        IntCellValue(46378),
+        TextCellValue('신한카드'),
+        TextCellValue('넥슨코리아 캐시'),
+        TextCellValue('할부'),
+        IntCellValue(120000),
+        IntCellValue(6),
+        IntCellValue(2),
+      ]);
+      s2.appendRow([
+        TextCellValue('2026.12.23'),
+        TextCellValue('신한카드'),
+        TextCellValue('마켓컬리'),
+        TextCellValue('일시불'),
+        TextCellValue('54,000원'),
+        TextCellValue(''),
+        TextCellValue(''),
+      ]);
+      s2.appendRow([
+        TextCellValue('2026-12-24'),
+        TextCellValue('신한카드'),
+        TextCellValue('리볼빙 이월잔액'),
+        TextCellValue('리볼빙'),
+        IntCellValue(900000),
+        TextCellValue(''),
+        TextCellValue(''),
+      ]);
+      // Summary row that MUST be excluded
+      s2.appendRow([
+        TextCellValue('합계'),
+        TextCellValue(''),
+        TextCellValue('총 합계'),
+        TextCellValue(''),
+        IntCellValue(1074000),
+        TextCellValue(''),
+        TextCellValue(''),
+      ]);
+      xl.delete('Sheet1');
+
+      final bytes = Uint8List.fromList(xl.encode()!);
+      final result = ExcelParserService.parseSingleCardFile(
+        RawUploadFile(name: 'shinhan_dec.xlsx', bytes: bytes),
+      );
+
+      expect(result.error, isNull);
+      expect(result.items.length, 3);
+      expect(result.items[0].date, '2026-12-22');
+      expect(result.items[0].brandTag, '넥슨');
+      expect(result.items[0].payType, '할부');
+      expect(result.items[0].instTotal, 6);
+      expect(result.items[0].instCurrent, 2);
+
+      expect(result.items[1].merchant, '마켓컬리');
+      expect(result.items[1].brandTag, '컬리');
+      expect(result.items[1].category, '장보기/마트');
+      expect(result.items[1].amount, 54000);
+
+      expect(result.items[2].payType, '리볼빙');
+      expect(result.items[2].category, '리볼빙/금융');
+    });
+
+    test('Decodes EUC-KR / CP949 CSV files properly', () {
+      const csvText = '이용일,카드명,가맹점명,결제구분,당월청구금액\n'
+          '2026-12-10,삼성카드,배달의민족,일시불,38000\n'
+          '2026-12-11,삼성카드,쿠팡 로켓배송,할부 3/6,45000\n'
+          '합계,,,,83000\n';
+      final eucKrBytes = Uint8List.fromList(cp949.encode(csvText));
+
+      final result = ExcelParserService.parseSingleCardFile(
+        RawUploadFile(name: 'samsung_euckr.csv', bytes: eucKrBytes),
+      );
+
+      expect(result.error, isNull);
+      expect(result.items.length, 2);
+      expect(result.items[0].merchant, '배달의민족');
+      expect(result.items[0].brandTag, '배민');
+      expect(result.items[1].payType, '할부');
+      expect(result.items[1].instCurrent, 3);
+      expect(result.items[1].instTotal, 6);
+      expect(result.items[1].brandTag, '쿠팡');
+    });
+
+    test('Parses Korean card issuer HTML-table disguised .xls file', () {
+      const htmlXls = '''
+      <html><body>
+      <table>
+        <tr><th>승인일자</th><th>가맹점명</th><th>결제방법</th><th>승인금액</th></tr>
+        <tr><td>2026.12.15</td><td>스타벅스 강남점</td><td>일시불</td><td>12,500</td></tr>
+        <tr><td>합계</td><td></td><td></td><td>12,500</td></tr>
+      </table>
+      </body></html>
+      ''';
+      final bytes = Uint8List.fromList(utf8.encode(htmlXls));
+      final result = ExcelParserService.parseSingleCardFile(
+        RawUploadFile(name: 'kb_card.xls', bytes: bytes),
+      );
+
+      expect(result.error, isNull);
+      expect(result.items.length, 1);
+      expect(result.items.first.cardName, 'kb_card');
+      expect(result.items.first.merchant, '스타벅스 강남점');
+      expect(result.items.first.brandTag, '외식');
+      expect(result.items.first.amount, 12500);
+    });
+
+    test('Handles password-protected OLE2 file error and enforces max 10 file limit', () {
+      // OLE2 magic + EncryptedPackage marker
+      final encryptedBytes = Uint8List.fromList([
+        0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1,
+        ...utf8.encode('EncryptedPackage'),
+      ]);
+      final encRes = ExcelParserService.parseSingleCardFile(
+        RawUploadFile(name: 'locked.xlsx', bytes: encryptedBytes),
+      );
+      expect(encRes.items, isEmpty);
+      expect(encRes.error, contains('비밀번호'));
+
+      final csvBytes = Uint8List.fromList(
+        utf8.encode('이용일,가맹점,금액\n2026-12-01,이마트,10000\n'),
+      );
+      final files = List.generate(
+        12,
+        (i) => RawUploadFile(name: 'card_$i.csv', bytes: csvBytes),
+      );
+      final batch = ExcelParserService.parseCardFiles(files);
+      expect(batch.isTruncated, isTrue);
+      expect(batch.succeeded.length, 10);
+      expect(batch.combined.length, 10);
+    });
+
+    test('Parses bank deposits ignoring 출금/잔액 columns and keeping only 입금액', () {
+      const bankCsv = '거래일자,입금자명,출금액,입금액,잔액,메모\n'
+          '2026-12-01,(주)알파,0,1500000,3200000,12월 정산\n'
+          '2026-12-02,카드대금출금,450000,0,2750000,자동이체\n'
+          '2026-12-05,홍길동,0,250000,3000000,자재비\n'
+          '합계,,450000,1750000,,\n';
+      final bytes = Uint8List.fromList(utf8.encode(bankCsv));
+      final depRes = ExcelParserService.parseDepositFiles([
+        RawUploadFile(name: 'bank_dec.csv', bytes: bytes),
+      ]);
+
+      expect(depRes.succeededCount, 1);
+      expect(depRes.records.length, 2);
+      expect(depRes.records[0].payerName, '(주)알파');
+      expect(depRes.records[0].amount, 1500000);
+      expect(depRes.records[0].memo, '12월 정산');
+      expect(depRes.records[1].payerName, '홍길동');
+      expect(depRes.records[1].amount, 250000);
+    });
+
+    test('Exports sample XLSX and 3-sheet analysis report XLSX cleanly', () {
+      final sampleXlsx = ExcelExportService.buildSampleStatementXlsx();
+      final reparsed = ExcelParserService.parseSingleCardFile(
+        RawUploadFile(name: 'sample.xlsx', bytes: sampleXlsx),
+      );
+      expect(reparsed.error, isNull);
+      expect(reparsed.items.length, 24);
+
+      final sample = defaultSampleTransactions();
+      final summary = AnalyticsService.computeAnalytics(sample, PlannerConfig.initial());
+      final reportBytes = ExcelExportService.buildAnalysisReportXlsx(
+        transactions: sample,
+        analytics: summary,
+      );
+      final reportWorkbook = Excel.decodeBytes(reportBytes);
+      expect(reportWorkbook.tables.keys, containsAll(['이용내역', '2027_할부예측', '카테고리통계']));
+    });
+  });
+}
