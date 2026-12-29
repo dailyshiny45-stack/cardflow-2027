@@ -289,14 +289,21 @@ class ExcelParserService {
         .map((c) => (c ?? '').toString().replaceAll(RegExp(r'\s+'), '').trim())
         .toList();
 
-    final colAmt = _findColumnIndex(
+    final colAmtPrimary = _findColumnIndex(
       headers,
-      RegExp(
-        r'당월청구|청구금액|결제원금|결제금액|이용금액|승인금액|매출금액|원화금액|사용금액|금액|원금|amount|price',
-        caseSensitive: false,
-      ),
-      RegExp(r'할인|취소|잔액|수수료|이자|포인트'),
+      RegExp(r'당월청구|이번달청구|청구원금|결제원금|청구금액|청구액', caseSensitive: false),
+      RegExp(r'할인|취소|잔액|수수료|이자|포인트|합계'),
     );
+    final colAmt = colAmtPrimary >= 0
+        ? colAmtPrimary
+        : _findColumnIndex(
+            headers,
+            RegExp(
+              r'결제금액|이용금액|승인금액|매출금액|원화금액|사용금액|금액|원금|amount|price',
+              caseSensitive: false,
+            ),
+            RegExp(r'할인|취소|잔액|수수료|이자|포인트'),
+          );
     final colAmtFallback = colAmt >= 0
         ? colAmt
         : _findColumnIndex(headers, RegExp(r'금액|원금|amount|price', caseSensitive: false));
@@ -306,26 +313,54 @@ class ExcelParserService {
       headers,
       RegExp(r'이용가맹점|가맹점명|가맹점|이용처|사용처|거래처|적요|내용|상호|merchant|desc', caseSensitive: false),
     );
-    final colCard = _findColumnIndex(
+    final colCardPrimary = _findColumnIndex(
       headers,
-      RegExp(r'이용카드|카드명|카드구분|카드종류|카드번호|카드|card', caseSensitive: false),
+      RegExp(r'이용카드|카드명|카드종류|card\s*name', caseSensitive: false),
+      RegExp(r'구분|번호'),
     );
+    final colCard = colCardPrimary >= 0
+        ? colCardPrimary
+        : _findColumnIndex(
+            headers,
+            RegExp(r'카드구분|카드번호|카드|card', caseSensitive: false),
+          );
+    final fileIssuer = detectKnownCardIssuer(fallbackCardName);
+    String? sheetHeaderIssuer;
+    if (fileIssuer == null) {
+      for (var r = 0; r <= headerIdx && sheetHeaderIssuer == null; r++) {
+        for (final cell in matrix[r]) {
+          final detected = detectKnownCardIssuer((cell ?? '').toString());
+          if (detected != null) {
+            sheetHeaderIssuer = detected;
+            break;
+          }
+        }
+      }
+    }
     final colDate = _findColumnIndex(
       headers,
       RegExp(r'이용일자|이용일|승인일자|승인일|거래일자|거래일|결제일자|결제일|매출일|일자|날짜|date', caseSensitive: false),
     );
-    final colPayType = _findColumnIndex(
+    final colPayTypePrimary = _findColumnIndex(
       headers,
-      RegExp(r'결제구분|결제방법|거래구분|이용구분|구분|유형|할부여부|type', caseSensitive: false),
+      RegExp(r'결제구분|결제방법|결제유형|거래구분|이용구분|할부구분|할부여부|매출종류|상품구분', caseSensitive: false),
+      RegExp(r'카드구분|회원구분|본인|가족|국내|해외|승인구분'),
     );
+    final colPayType = colPayTypePrimary >= 0
+        ? colPayTypePrimary
+        : _findColumnIndex(
+            headers,
+            RegExp(r'구분|유형|type', caseSensitive: false),
+            RegExp(r'카드구분|회원구분|본인|가족|국내|해외|승인구분'),
+          );
     final colInstTotal = _findColumnIndex(
       headers,
       RegExp(r'총할부|할부개월|할부기간|할부|insttotal', caseSensitive: false),
-      RegExp(r'회차'),
+      RegExp(r'회차|여부|구분|수수료|이자|잔액|원금'),
     );
     final colInstCurr = _findColumnIndex(
       headers,
-      RegExp(r'현재회차|결제회차|회차|instcurrent', caseSensitive: false),
+      RegExp(r'현재회차|결제회차|할부회차|회차|instcurrent', caseSensitive: false),
     );
     final colCat = _findColumnIndex(
       headers,
@@ -365,7 +400,19 @@ class ExcelParserService {
       final merchant = merchantRaw.isNotEmpty ? merchantRaw : '결제건 ${parsed.length + 1}';
 
       final cardRaw = cellAt(row, colCard).toString().trim();
-      final card = cardRaw.isNotEmpty ? cardRaw : fallbackCardName;
+      final rowIssuer = detectKnownCardIssuer(cardRaw);
+      final String card;
+      if (fileIssuer != null) {
+        card = fileIssuer;
+      } else if (rowIssuer != null) {
+        card = rowIssuer;
+      } else if (sheetHeaderIssuer != null) {
+        card = sheetHeaderIssuer;
+      } else if (cardRaw.isNotEmpty) {
+        card = cardRaw;
+      } else {
+        card = fallbackCardName;
+      }
       final date = colDate >= 0 ? normalizeDateCell(cellAt(row, colDate)) : '2026-12-22';
 
       final rawType = cellAt(row, colPayType).toString().trim();

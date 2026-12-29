@@ -112,24 +112,56 @@ const List<String> kSelectableCardIssuers = [
   '기타 카드',
 ];
 
+/// Detects a known Korean card issuer from a filename, sheet header, card name,
+/// or popular sub-card product name. Returns null when no known issuer matches
+/// (e.g. generic column values like "본인", "신용", "1234-****-****-5678").
+String? detectKnownCardIssuer(String raw) {
+  final s = raw.trim();
+  if (s.isEmpty) return null;
+  final lower = s.toLowerCase();
+  if (RegExp(r'국민|kb|위시|we:sh|탄탄대로|노리|다담|리브메이트|청춘대로|톡톡').hasMatch(lower)) {
+    return '국민카드';
+  }
+  if (RegExp(r'삼성|samsung|taptap|탭탭|모니모|monimo|숫자카드|\bid\s*(on|simple|select|global|energy|pet|nomad|move|v|all|pocket|달달)').hasMatch(lower)) {
+    return '삼성카드';
+  }
+  if (RegExp(r'현대|hyundai|m\s*boost|m\s*edition|x\s*boost|zero\s*edition|제로\s*에디션|the\s*(red|purple|black|green|pink)|더\s*(레드|퍼플|블랙|그린|핑크)|코스트코\s*리워드').hasMatch(lower)) {
+    return '현대카드';
+  }
+  if (RegExp(r'롯데|lotte|loca|로카|디지로카|digiloca|라이킷|likit').hasMatch(lower)) {
+    return '롯데카드';
+  }
+  if (RegExp(r'신한|shinhan|딥드림|deep\s*dream|미스터라이프|mr\.?\s*life|쏠트래블').hasMatch(lower)) {
+    return '신한카드';
+  }
+  if (RegExp(r'하나|hana|트래블로그|원더카드').hasMatch(lower)) {
+    return '하나카드';
+  }
+  if (RegExp(r'우리|woori|카드의정석').hasMatch(lower)) {
+    return '우리카드';
+  }
+  if (RegExp(r'농협|\bnh\b|올원|zgm').hasMatch(lower)) {
+    return 'NH농협카드';
+  }
+  if (RegExp(r'비씨|\bbc\b|바로카드').hasMatch(lower)) {
+    return 'BC카드';
+  }
+  if (RegExp(r'카카오|kakao').hasMatch(lower)) {
+    return '카카오뱅크';
+  }
+  if (RegExp(r'토스|toss').hasMatch(lower)) {
+    return '토스뱅크';
+  }
+  return null;
+}
+
 /// Normalizes raw card names / Excel filenames into a consistent issuer label
 /// (e.g., "KB국민 WE:SH" -> "국민카드", "삼성 iD" -> "삼성카드", "LOCA" -> "롯데카드").
 String normalizeCardIssuer(String raw) {
+  final detected = detectKnownCardIssuer(raw);
+  if (detected != null) return detected;
   final s = raw.trim();
-  if (s.isEmpty) return '기타 카드';
-  final lower = s.toLowerCase();
-  if (RegExp(r'국민|kb').hasMatch(lower)) return '국민카드';
-  if (RegExp(r'삼성|samsung').hasMatch(lower)) return '삼성카드';
-  if (RegExp(r'현대|hyundai').hasMatch(lower)) return '현대카드';
-  if (RegExp(r'롯데|lotte|loca|로카').hasMatch(lower)) return '롯데카드';
-  if (RegExp(r'신한|shinhan').hasMatch(lower)) return '신한카드';
-  if (RegExp(r'하나|hana').hasMatch(lower)) return '하나카드';
-  if (RegExp(r'우리|woori').hasMatch(lower)) return '우리카드';
-  if (RegExp(r'농협|nh').hasMatch(lower)) return 'NH농협카드';
-  if (RegExp(r'비씨|bc').hasMatch(lower)) return 'BC카드';
-  if (RegExp(r'카카오|kakao').hasMatch(lower)) return '카카오뱅크';
-  if (RegExp(r'토스|toss').hasMatch(lower)) return '토스뱅크';
-  return s;
+  return s.isEmpty ? '기타 카드' : s;
 }
 
 List<CardTransaction> defaultSampleTransactions() {

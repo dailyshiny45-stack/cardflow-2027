@@ -130,7 +130,7 @@ void main() {
 
       expect(result.error, isNull);
       expect(result.items.length, 1);
-      expect(result.items.first.cardName, 'kb_card');
+      expect(result.items.first.cardName, '국민카드');
       expect(result.items.first.merchant, '스타벅스 강남점');
       expect(result.items.first.brandTag, '외식');
       expect(result.items.first.amount, 12500);
@@ -197,6 +197,62 @@ void main() {
       );
       final reportWorkbook = Excel.decodeBytes(reportBytes);
       expect(reportWorkbook.tables.keys, containsAll(['이용내역', '2027_할부예측', '카테고리통계']));
+    });
+
+    test('Preserves 국민/삼성/현대/롯데 issuer from filename even when card column says 본인 or card number', () {
+      final kb = RawUploadFile(
+        name: '1월 국민카드.csv',
+        bytes: Uint8List.fromList(utf8.encode(
+          '이용일,카드구분,카드번호,가맹점명,결제방법,이용금액\n'
+          '2026-12-10,본인,4579-****-****-1234,애플스토어,할부 2/6,150000\n',
+        )),
+      );
+      final samsung = RawUploadFile(
+        name: '1월 삼성카드.csv',
+        bytes: Uint8List.fromList(utf8.encode(
+          '이용일,이용카드,가맹점명,결제방법,이용금액\n'
+          '2026-12-11,taptap O,SKT 이동통신요금,일시불,85000\n',
+        )),
+      );
+      final hyundai = RawUploadFile(
+        name: '1월 현대카드.csv',
+        bytes: Uint8List.fromList(utf8.encode(
+          '이용일,카드구분,이용카드,가맹점명,결제방법,이용금액\n'
+          '2026-12-12,신용,M BOOST,리볼빙 이월잔액,리볼빙,1200000\n',
+        )),
+      );
+      final lotte = RawUploadFile(
+        name: '1월 롯데카드.csv',
+        bytes: Uint8List.fromList(utf8.encode(
+          '이용일,카드구분,가맹점명,결제방법,이용금액\n'
+          '2026-12-13,본인 5234,이마트,일시불,210000\n',
+        )),
+      );
+
+      final batch = ExcelParserService.parseCardFiles([kb, samsung, hyundai, lotte]);
+      expect(batch.succeeded.length, 4);
+      expect(batch.combined.map((t) => t.cardName).toSet(), {
+        '국민카드',
+        '삼성카드',
+        '현대카드',
+        '롯데카드',
+      });
+
+      final cfg = PlannerConfig.initial().copyWith(expectedGroceryMonthly: 300000);
+      final summary = AnalyticsService.computeAnalytics(batch.combined, cfg);
+      final plan = AnalyticsService.computeSavingsPlan(summary, cfg);
+      final stmt = AnalyticsService.computeExpectedStatement(
+        summary: summary,
+        plan: plan,
+        fixedItems: const [],
+        config: cfg,
+        transactions: batch.combined,
+      );
+      final febCards = {for (final c in stmt.rows[1].cardBreakdowns) c.issuer: c};
+      expect(febCards['국민카드']?.total, 150000);
+      expect(febCards['삼성카드']?.total, 85000);
+      expect(febCards['현대카드']?.total, greaterThan(0));
+      expect(febCards['롯데카드']?.total, 300000);
     });
   });
 }
