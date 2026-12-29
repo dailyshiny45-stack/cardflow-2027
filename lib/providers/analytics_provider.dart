@@ -16,6 +16,18 @@ final savingsPlanProvider = Provider<SavingsPlanResult>((ref) {
   return AnalyticsService.computeSavingsPlan(summary, appState.config);
 });
 
+final expectedStatementProvider = Provider<ExpectedStatementResult>((ref) {
+  final appState = ref.watch(cardFlowProvider);
+  final summary = ref.watch(analyticsSummaryProvider);
+  final plan = ref.watch(savingsPlanProvider);
+  return AnalyticsService.computeExpectedStatement(
+    summary: summary,
+    plan: plan,
+    fixedItems: appState.fixedExpenses,
+    config: appState.config,
+  );
+});
+
 final cardGorillaRecommendationsProvider = Provider<List<ScoredCardOffer>>((ref) {
   final summary = ref.watch(analyticsSummaryProvider);
   return scoreCardGorillaOffers(summary.catTotals, summary.totalBillDec);

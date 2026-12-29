@@ -1,6 +1,8 @@
 import 'package:cardflow_2027/core/constants/card_gorilla_catalog.dart';
 import 'package:cardflow_2027/core/constants/categories.dart';
 import 'package:cardflow_2027/models/card_transaction.dart';
+import 'package:cardflow_2027/models/fixed_expense_item.dart';
+import 'package:cardflow_2027/models/planned_installment.dart';
 import 'package:cardflow_2027/models/planner_config.dart';
 import 'package:cardflow_2027/models/sync_envelope.dart';
 import 'package:cardflow_2027/services/analytics_service.dart';
@@ -121,6 +123,88 @@ void main() {
       final loaded = await storage.loadEnvelope();
       expect(loaded.transactions.length, 1);
       expect(loaded.transactions.first.merchant, '이마트');
+    });
+
+    test('ExpectedStatement computes 1-12 month baseline and simulated extra installments accurately', () {
+      final sample = defaultSampleTransactions();
+      final baseCfg = PlannerConfig.initial().copyWith(
+        monthlyIncome: 3500000,
+        monthlyRent: 750000,
+        expectedGroceryMonthly: 400000,
+        janChoiceMode: 'A',
+      );
+      final fixedItems = [
+        FixedExpenseItem(
+          id: 'fx-1',
+          category: '통신비',
+          name: 'SKT',
+          amount: 85000,
+          updatedAt: DateTime.utc(2026, 12, 29),
+        ),
+        FixedExpenseItem(
+          id: 'fx-2',
+          category: '전기·가스',
+          name: '관리비',
+          amount: 115000,
+          updatedAt: DateTime.utc(2026, 12, 29),
+        ),
+      ];
+      final summary = AnalyticsService.computeAnalytics(sample, baseCfg);
+      final plan = AnalyticsService.computeSavingsPlan(summary, baseCfg);
+
+      // 1) Baseline: no new installments added
+      final baseStmt = AnalyticsService.computeExpectedStatement(
+        summary: summary,
+        plan: plan,
+        fixedItems: fixedItems,
+        config: baseCfg,
+      );
+      expect(baseStmt.rows.length, 12);
+      expect(baseStmt.sumAddedInstallment, 0);
+      expect(baseStmt.activePlannedCount, 0);
+      expect(baseStmt.baseFixedExRent, 200000);
+      expect(baseStmt.rows[0].existingInstallment, 660000); // Jan existing
+      expect(baseStmt.rows[7].existingInstallment, 0); // Aug existing = 0
+      expect(baseStmt.rows[0].rent, 750000);
+      expect(baseStmt.rows[0].expectedGrocery, 400000);
+      expect(baseStmt.rows[0].revolvingInterest, summary.monthlyRevInterest);
+      expect(baseStmt.rows[0].totalPayment, baseStmt.rows[0].baselineTotalPayment);
+
+      // 2) Add simulated new installment: 1,200,000원 / 6 months starting March (3~8월, 200k/mo)
+      const sim = PlannedInstallment(
+        id: 'sim-1',
+        name: '맥북 에어',
+        totalAmount: 1200000,
+        months: 6,
+        startMonth: 3,
+      );
+      final simCfg = baseCfg.copyWith(
+        plannedInstallments: const [sim],
+        revolvingMonthlyPrincipal: 200000,
+      );
+      final simStmt = AnalyticsService.computeExpectedStatement(
+        summary: summary,
+        plan: plan,
+        fixedItems: fixedItems,
+        config: simCfg,
+      );
+      expect(simStmt.activePlannedCount, 1);
+      expect(simStmt.sumAddedInstallment, 1200000);
+      expect(simStmt.rows[1].addedInstallment, 0); // Feb
+      expect(simStmt.rows[2].addedInstallment, 200000); // Mar
+      expect(simStmt.rows[7].addedInstallment, 200000); // Aug
+      expect(simStmt.rows[8].addedInstallment, 0); // Sep
+      // Revolving balance decreases cleanly to 0 by August (1.45M / 200k = 8 months)
+      expect(simStmt.revolvingEndBalanceDec, 0);
+      expect(simStmt.rows[8].revolvingTotal, 0);
+
+      // 3) JSON serialization preserves plannedInstallments & revolvingMonthlyPrincipal
+      final json = simCfg.toJson();
+      final decoded = PlannerConfig.fromJson(json);
+      expect(decoded.revolvingMonthlyPrincipal, 200000);
+      expect(decoded.plannedInstallments.length, 1);
+      expect(decoded.plannedInstallments.first.name, '맥북 에어');
+      expect(decoded.plannedInstallments.first.amountForMonth(3), 200000);
     });
   });
 }

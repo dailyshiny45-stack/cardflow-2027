@@ -1,3 +1,5 @@
+import 'planned_installment.dart';
+
 class PlannerConfig {
   const PlannerConfig({
     this.monthlyIncome = 3500000,
@@ -7,6 +9,7 @@ class PlannerConfig {
     this.targetSavings = 800000,
     this.extraTrimPct = 10,
     this.revolvingApr = 17.5,
+    this.revolvingMonthlyPrincipal = 0,
     this.windfallAmount = 3500000,
     this.windfallSource = 'overdraft',
     this.overdraftApr = 5.5,
@@ -18,6 +21,7 @@ class PlannerConfig {
     this.groceryCheckDelivery = true,
     this.groceryCheckCard = true,
     this.cutRecurringIds = const [],
+    this.plannedInstallments = const [],
     required this.updatedAt,
   });
 
@@ -28,6 +32,7 @@ class PlannerConfig {
   final int targetSavings;
   final int extraTrimPct;
   final double revolvingApr;
+  final int revolvingMonthlyPrincipal;
   final int windfallAmount;
   final String windfallSource; // 'overdraft' | 'bonus'
   final double overdraftApr;
@@ -39,6 +44,7 @@ class PlannerConfig {
   final bool groceryCheckDelivery;
   final bool groceryCheckCard;
   final List<String> cutRecurringIds;
+  final List<PlannedInstallment> plannedInstallments;
   final DateTime updatedAt;
 
   factory PlannerConfig.initial() {
@@ -53,6 +59,7 @@ class PlannerConfig {
     int? targetSavings,
     int? extraTrimPct,
     double? revolvingApr,
+    int? revolvingMonthlyPrincipal,
     int? windfallAmount,
     String? windfallSource,
     double? overdraftApr,
@@ -64,6 +71,7 @@ class PlannerConfig {
     bool? groceryCheckDelivery,
     bool? groceryCheckCard,
     List<String>? cutRecurringIds,
+    List<PlannedInstallment>? plannedInstallments,
     DateTime? updatedAt,
   }) {
     return PlannerConfig(
@@ -74,6 +82,7 @@ class PlannerConfig {
       targetSavings: targetSavings ?? this.targetSavings,
       extraTrimPct: extraTrimPct ?? this.extraTrimPct,
       revolvingApr: revolvingApr ?? this.revolvingApr,
+      revolvingMonthlyPrincipal: revolvingMonthlyPrincipal ?? this.revolvingMonthlyPrincipal,
       windfallAmount: windfallAmount ?? this.windfallAmount,
       windfallSource: windfallSource ?? this.windfallSource,
       overdraftApr: overdraftApr ?? this.overdraftApr,
@@ -85,6 +94,7 @@ class PlannerConfig {
       groceryCheckDelivery: groceryCheckDelivery ?? this.groceryCheckDelivery,
       groceryCheckCard: groceryCheckCard ?? this.groceryCheckCard,
       cutRecurringIds: cutRecurringIds ?? this.cutRecurringIds,
+      plannedInstallments: plannedInstallments ?? this.plannedInstallments,
       updatedAt: updatedAt ?? DateTime.now().toUtc(),
     );
   }
@@ -102,6 +112,7 @@ class PlannerConfig {
       'targetSavings': targetSavings,
       'extraTrimPct': extraTrimPct,
       'revolvingApr': revolvingApr,
+      'revolvingMonthlyPrincipal': revolvingMonthlyPrincipal,
       'windfallAmount': windfallAmount,
       'windfallSource': windfallSource,
       'overdraftApr': overdraftApr,
@@ -115,6 +126,7 @@ class PlannerConfig {
         'card': groceryCheckCard,
       },
       'cutRecurringIds': cutRecurringIds,
+      'plannedInstallments': plannedInstallments.map((e) => e.toJson()).toList(),
       'updatedAt': updatedAt.toUtc().toIso8601String(),
     };
   }
@@ -146,6 +158,16 @@ class PlannerConfig {
     final rawCuts = json['cutRecurringIds'];
     final cuts = rawCuts is List ? rawCuts.map((e) => e.toString()).toList() : <String>[];
 
+    final planned = <PlannedInstallment>[];
+    final rawPlanned = json['plannedInstallments'];
+    if (rawPlanned is List) {
+      for (final item in rawPlanned) {
+        if (item is Map) {
+          planned.add(PlannedInstallment.fromJson(Map<String, dynamic>.from(item)));
+        }
+      }
+    }
+
     final rawUpdated = json['updatedAt']?.toString();
 
     return PlannerConfig(
@@ -156,6 +178,7 @@ class PlannerConfig {
       targetSavings: _asInt(json['targetSavings'], 800000),
       extraTrimPct: _asInt(json['extraTrimPct'], 10),
       revolvingApr: _asDouble(json['revolvingApr'], 17.5),
+      revolvingMonthlyPrincipal: _asInt(json['revolvingMonthlyPrincipal'], 0),
       windfallAmount: _asInt(json['windfallAmount'], 3500000),
       windfallSource: (json['windfallSource'] == 'bonus') ? 'bonus' : 'overdraft',
       overdraftApr: _asDouble(json['overdraftApr'], 5.5),
@@ -169,6 +192,7 @@ class PlannerConfig {
       groceryCheckDelivery: delivery,
       groceryCheckCard: card,
       cutRecurringIds: cuts,
+      plannedInstallments: planned,
       updatedAt: (rawUpdated != null ? DateTime.tryParse(rawUpdated)?.toUtc() : null) ??
           DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
     );

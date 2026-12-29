@@ -7,6 +7,7 @@ import 'providers/sync_provider.dart';
 import 'screens/cards_tab.dart';
 import 'screens/dashboard_tab.dart';
 import 'screens/deposits_tab.dart';
+import 'screens/expected_statement_tab.dart';
 import 'screens/fixed_tab.dart';
 import 'screens/installment_tab.dart';
 import 'screens/savings_tab.dart';
@@ -27,6 +28,7 @@ class _NavItem {
 
 const List<_NavItem> _kNavItems = [
   _NavItem('대시보드', '대시보드', Icons.dashboard_rounded),
+  _NavItem('예상 명세서', '예상명세서', Icons.receipt_long_rounded),
   _NavItem('할부·리볼빙', '할부', Icons.calendar_month_rounded),
   _NavItem('소비·장보기', '장보기', Icons.shopping_cart_rounded),
   _NavItem('2027 목돈·300만', '목돈·300', Icons.savings_rounded),
@@ -121,13 +123,14 @@ class _CardFlowShellState extends ConsumerState<CardFlowShell> with WidgetsBindi
   Widget _buildActiveTab(int index) {
     return switch (index) {
       0 => const DashboardTab(),
-      1 => const InstallmentTab(),
-      2 => const SpendingTab(),
-      3 => const SavingsTab(),
-      4 => const FixedTab(),
-      5 => const DepositsTab(),
-      6 => const CardsTab(),
-      7 => const SyncTab(),
+      1 => const ExpectedStatementTab(),
+      2 => const InstallmentTab(),
+      3 => const SpendingTab(),
+      4 => const SavingsTab(),
+      5 => const FixedTab(),
+      6 => const DepositsTab(),
+      7 => const CardsTab(),
+      8 => const SyncTab(),
       _ => const DashboardTab(),
     };
   }

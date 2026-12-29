@@ -54,8 +54,9 @@ void main() {
       expect(find.text('샘플 데이터 (2026.12)'), findsOneWidget);
       expect(find.text('카드 이용내역 상세 (24건)'), findsOneWidget);
 
-      // Navigate across all 8 tabs via horizontal ChoiceChips
+      // Navigate across all 9 tabs via horizontal ChoiceChips
       final tabLabels = [
+        '예상 명세서',
         '할부·리볼빙',
         '소비·장보기',
         '2027 목돈·300만',
@@ -90,21 +91,42 @@ void main() {
       await tester.tap(find.text('샘플 불러오기'));
       await tester.pumpAndSettle();
 
-      // Tab 4: 2027 목돈·300만 -> switch Choice B
+      // Tab 2: 예상 명세서 -> verify baseline & add simulated extra installment
+      await tester.tap(find.text('예상 명세서'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('기본 조건: 추가 할부 없음'), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(TextField, '할부 항목명'),
+        '맥북 시뮬레이션',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, '총 결제금액 (원)'),
+        '1200000',
+      );
+      final addInstBtn = find.widgetWithText(FilledButton, '할부 추가');
+      await tester.ensureVisible(addInstBtn);
+      await tester.tap(addInstBtn);
+      await tester.pumpAndSettle();
+      expect(find.text('맥북 시뮬레이션'), findsWidgets);
+      expect(find.textContaining('추가 할부 1건 시뮬레이션 적용 중'), findsOneWidget);
+
+      // Tab 5: 2027 목돈·300만 -> switch Choice B
       await tester.tap(find.text('2027 목돈·300만'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('선택지 B'), findsOneWidget);
-      await tester.tap(find.textContaining('선택지 B'));
+      final choiceBFinder = find.textContaining('선택지 B');
+      expect(choiceBFinder, findsOneWidget);
+      await tester.ensureVisible(choiceBFinder);
+      await tester.tap(choiceBFinder);
       await tester.pumpAndSettle();
 
-      // Tab 5: 월 고정지출 분류 -> auto import from card transactions
+      // Tab 6: 월 고정지출 분류 -> auto import from card transactions
       await tester.tap(find.text('월 고정지출 분류'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('카드 내역에서 자동 불러오기'));
       await tester.pumpAndSettle();
       expect(find.text('SKT 이동통신요금'), findsOneWidget);
 
-      // Tab 6: 통장 입금 관리 -> add manual deposit & toggle paid/unpaid
+      // Tab 7: 통장 입금 관리 -> add manual deposit & toggle paid/unpaid
       await tester.tap(find.text('통장 입금 관리'));
       await tester.pumpAndSettle();
       await tester.enterText(
@@ -126,7 +148,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('미입금 있음'), findsOneWidget);
 
-      // Tab 8: 드라이브 동기화 -> verify Google Drive, OneDrive & Cloud-Only mode
+      // Tab 9: 드라이브 동기화 -> verify Google Drive, OneDrive & Cloud-Only mode
       await tester.tap(find.text('드라이브 동기화'));
       await tester.pumpAndSettle();
       expect(find.text('Google Drive 실시간 동기화'), findsOneWidget);

@@ -4,6 +4,7 @@ import '../core/constants/categories.dart';
 import '../core/utils/formatters.dart';
 import '../models/analytics_summary.dart';
 import '../models/card_transaction.dart';
+import '../models/fixed_expense_item.dart';
 import '../models/planner_config.dart';
 
 class SavingsPlanResult {
@@ -529,6 +530,308 @@ class AnalyticsService {
       gapToTarget: gapToTarget,
     );
   }
+
+  /// Computes the 2027 Jan-Dec Expected Statement ("예상 명세서") combining:
+  /// - Existing installments (assuming NO new installments by default)
+  /// - Optional simulated added installments ([PlannerConfig.plannedInstallments])
+  /// - Revolving interest + optional monthly principal repayment
+  /// - Fixed expenses (preferring user's Fixed Expenses tab items if populated, else auto-detected)
+  /// - Expected monthly grocery budget (synced from Spending / Savings tabs)
+  /// - Overdraft interest & repayment schedule (synced from 2027 Savings choice A/B/C)
+  /// - Monthly rent
+  static ExpectedStatementResult computeExpectedStatement({
+    required AnalyticsSummary summary,
+    required SavingsPlanResult plan,
+    required List<FixedExpenseItem> fixedItems,
+    required PlannerConfig config,
+  }) {
+    final income = math.max(0, config.monthlyIncome);
+    final hasCustomFixedList = fixedItems.isNotEmpty;
+    final baseFixedExRent = hasCustomFixedList
+        ? fixedItems.fold<int>(0, (s, e) => s + e.amount)
+        : plan.fixedExRent;
+    final fixedSourceLabel = hasCustomFixedList
+        ? '월 고정지출 분류 탭 (${fixedItems.length}건)'
+        : '카드 자동감지 + 직접입력 고정비';
+
+    final activePlanned = config.plannedInstallments.where((p) => p.enabled).toList();
+    var runningRevBalance = math.max(0, summary.revolvingTotal);
+    final monthlyRevPrincipalTarget = math.max(0, config.revolvingMonthlyPrincipal);
+
+    final rows = <ExpectedStatementMonthRow>[];
+    var sumExistingInst = 0;
+    var sumAddedInst = 0;
+    var sumRevolving = 0;
+    var sumRevInterest = 0;
+    var sumRevPrincipal = 0;
+    var sumFixed = 0;
+    var sumGrocery = 0;
+    var sumOverdraft = 0;
+    var sumRent = 0;
+    var sumCardExpected = 0;
+    var sumBaselineTotal = 0;
+    var sumTotalPayment = 0;
+    var sumRemaining = 0;
+
+    for (var m = 1; m <= 12; m++) {
+      final instForecast = summary.monthly2027Inst[m - 1];
+      final planRow = plan.monthlyRows[m - 1];
+      final ov = config.monthlyOverrides[m] ?? const {};
+
+      // 1) Existing installments (zero new installments baseline)
+      final existingInst = instForecast.amount;
+      final existingDetails = <ExpectedStatementLineItem>[];
+      for (final inst in summary.installments) {
+        if (m <= inst.remMonths) {
+          final nextRound = inst.currM + m;
+          existingDetails.add(
+            ExpectedStatementLineItem(
+              name: inst.tx.merchant,
+              detail: '$nextRound/${inst.totalM}회차${m == inst.remMonths ? ' (종료)' : ''}',
+              amount: inst.tx.amount,
+            ),
+          );
+        }
+      }
+
+      // 2) Optional simulated extra installments
+      var addedInst = 0;
+      final addedDetails = <ExpectedStatementLineItem>[];
+      for (final p in activePlanned) {
+        final amt = p.amountForMonth(m);
+        if (amt > 0) {
+          final round = (m - p.startMonth) + 1;
+          addedInst += amt;
+          addedDetails.add(
+            ExpectedStatementLineItem(
+              name: p.name,
+              detail: '$round/${p.months}회차 (추가 시뮬레이션)',
+              amount: amt,
+            ),
+          );
+        }
+      }
+
+      // 3) Revolving interest + optional principal repayment
+      var revInterest = 0;
+      var revPrincipal = 0;
+      if (runningRevBalance > 0) {
+        revInterest = (runningRevBalance * (config.revolvingApr / 100.0) / 12.0).round();
+        revPrincipal = math.min(runningRevBalance, monthlyRevPrincipalTarget);
+        runningRevBalance = math.max(0, runningRevBalance - revPrincipal);
+      }
+      final revTotal = revInterest + revPrincipal;
+
+      // 4) Fixed expenses (excluding rent)
+      final fixed = ov['fixed'] ?? baseFixedExRent;
+
+      // 5) Expected grocery
+      final grocery = ov['grocery'] ?? plan.expectedGrocery;
+
+      // 6) Overdraft interest / repayment
+      final overdraft = planRow.odExpense;
+
+      // 7) Monthly rent
+      final rent = planRow.rent;
+
+      final cardExpected = existingInst + addedInst + revTotal + fixed + grocery;
+      final nonCardExpected = rent + overdraft;
+      final baselineTotal = existingInst + revTotal + fixed + grocery + overdraft + rent;
+      final totalPayment = baselineTotal + addedInst;
+      final remaining = income - totalPayment;
+
+      sumExistingInst += existingInst;
+      sumAddedInst += addedInst;
+      sumRevolving += revTotal;
+      sumRevInterest += revInterest;
+      sumRevPrincipal += revPrincipal;
+      sumFixed += fixed;
+      sumGrocery += grocery;
+      sumOverdraft += overdraft;
+      sumRent += rent;
+      sumCardExpected += cardExpected;
+      sumBaselineTotal += baselineTotal;
+      sumTotalPayment += totalPayment;
+      sumRemaining += remaining;
+
+      rows.add(
+        ExpectedStatementMonthRow(
+          month: m,
+          label: '2027.${m.toString().padLeft(2, '0')}',
+          existingInstallment: existingInst,
+          addedInstallment: addedInst,
+          revolvingInterest: revInterest,
+          revolvingPrincipal: revPrincipal,
+          revolvingTotal: revTotal,
+          revolvingEndBalance: runningRevBalance,
+          fixedExpense: fixed,
+          expectedGrocery: grocery,
+          overdraftRepay: overdraft,
+          rent: rent,
+          cardBillExpected: cardExpected,
+          nonCardExpected: nonCardExpected,
+          baselineTotalPayment: baselineTotal,
+          totalPayment: totalPayment,
+          remainingAfterPayment: remaining,
+          endingInstallmentNames: instForecast.endingNames,
+          existingInstallmentDetails: existingDetails,
+          addedInstallmentDetails: addedDetails,
+        ),
+      );
+    }
+
+    var peakRow = rows.first;
+    var lowestRow = rows.first;
+    for (final r in rows) {
+      if (r.totalPayment > peakRow.totalPayment) peakRow = r;
+      if (r.totalPayment < lowestRow.totalPayment) lowestRow = r;
+    }
+
+    return ExpectedStatementResult(
+      rows: rows,
+      monthlyIncome: income,
+      baseFixedExRent: baseFixedExRent,
+      fixedSourceLabel: fixedSourceLabel,
+      baseExpectedGrocery: plan.expectedGrocery,
+      baseRent: math.max(0, config.monthlyRent),
+      revolvingStartBalance: math.max(0, summary.revolvingTotal),
+      revolvingEndBalanceDec: runningRevBalance,
+      activeOverdraftMode: plan.activeMode,
+      activePlannedCount: activePlanned.length,
+      sumExistingInstallment: sumExistingInst,
+      sumAddedInstallment: sumAddedInst,
+      sumRevolving: sumRevolving,
+      sumRevolvingInterest: sumRevInterest,
+      sumRevolvingPrincipal: sumRevPrincipal,
+      sumFixed: sumFixed,
+      sumGrocery: sumGrocery,
+      sumOverdraft: sumOverdraft,
+      sumRent: sumRent,
+      sumCardExpected: sumCardExpected,
+      sumBaselineTotal: sumBaselineTotal,
+      sumTotalPayment: sumTotalPayment,
+      avgMonthlyTotal: (sumTotalPayment / 12).round(),
+      sumRemaining: sumRemaining,
+      peakMonthRow: peakRow,
+      lowestMonthRow: lowestRow,
+    );
+  }
+}
+
+class ExpectedStatementLineItem {
+  const ExpectedStatementLineItem({
+    required this.name,
+    required this.detail,
+    required this.amount,
+  });
+
+  final String name;
+  final String detail;
+  final int amount;
+}
+
+class ExpectedStatementMonthRow {
+  const ExpectedStatementMonthRow({
+    required this.month,
+    required this.label,
+    required this.existingInstallment,
+    required this.addedInstallment,
+    required this.revolvingInterest,
+    required this.revolvingPrincipal,
+    required this.revolvingTotal,
+    required this.revolvingEndBalance,
+    required this.fixedExpense,
+    required this.expectedGrocery,
+    required this.overdraftRepay,
+    required this.rent,
+    required this.cardBillExpected,
+    required this.nonCardExpected,
+    required this.baselineTotalPayment,
+    required this.totalPayment,
+    required this.remainingAfterPayment,
+    required this.endingInstallmentNames,
+    required this.existingInstallmentDetails,
+    required this.addedInstallmentDetails,
+  });
+
+  final int month;
+  final String label;
+  final int existingInstallment;
+  final int addedInstallment;
+  final int revolvingInterest;
+  final int revolvingPrincipal;
+  final int revolvingTotal;
+  final int revolvingEndBalance;
+  final int fixedExpense;
+  final int expectedGrocery;
+  final int overdraftRepay;
+  final int rent;
+  final int cardBillExpected;
+  final int nonCardExpected;
+  final int baselineTotalPayment;
+  final int totalPayment;
+  final int remainingAfterPayment;
+  final List<String> endingInstallmentNames;
+  final List<ExpectedStatementLineItem> existingInstallmentDetails;
+  final List<ExpectedStatementLineItem> addedInstallmentDetails;
+}
+
+class ExpectedStatementResult {
+  const ExpectedStatementResult({
+    required this.rows,
+    required this.monthlyIncome,
+    required this.baseFixedExRent,
+    required this.fixedSourceLabel,
+    required this.baseExpectedGrocery,
+    required this.baseRent,
+    required this.revolvingStartBalance,
+    required this.revolvingEndBalanceDec,
+    required this.activeOverdraftMode,
+    required this.activePlannedCount,
+    required this.sumExistingInstallment,
+    required this.sumAddedInstallment,
+    required this.sumRevolving,
+    required this.sumRevolvingInterest,
+    required this.sumRevolvingPrincipal,
+    required this.sumFixed,
+    required this.sumGrocery,
+    required this.sumOverdraft,
+    required this.sumRent,
+    required this.sumCardExpected,
+    required this.sumBaselineTotal,
+    required this.sumTotalPayment,
+    required this.avgMonthlyTotal,
+    required this.sumRemaining,
+    required this.peakMonthRow,
+    required this.lowestMonthRow,
+  });
+
+  final List<ExpectedStatementMonthRow> rows;
+  final int monthlyIncome;
+  final int baseFixedExRent;
+  final String fixedSourceLabel;
+  final int baseExpectedGrocery;
+  final int baseRent;
+  final int revolvingStartBalance;
+  final int revolvingEndBalanceDec;
+  final String activeOverdraftMode;
+  final int activePlannedCount;
+  final int sumExistingInstallment;
+  final int sumAddedInstallment;
+  final int sumRevolving;
+  final int sumRevolvingInterest;
+  final int sumRevolvingPrincipal;
+  final int sumFixed;
+  final int sumGrocery;
+  final int sumOverdraft;
+  final int sumRent;
+  final int sumCardExpected;
+  final int sumBaselineTotal;
+  final int sumTotalPayment;
+  final int avgMonthlyTotal;
+  final int sumRemaining;
+  final ExpectedStatementMonthRow peakMonthRow;
+  final ExpectedStatementMonthRow lowestMonthRow;
 }
 
 class _MerchantAcc {

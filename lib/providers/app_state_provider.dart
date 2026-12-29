@@ -8,6 +8,7 @@ import '../core/constants/categories.dart';
 import '../models/card_transaction.dart';
 import '../models/deposit_record.dart';
 import '../models/fixed_expense_item.dart';
+import '../models/planned_installment.dart';
 import '../models/planner_config.dart';
 import '../models/sync_envelope.dart';
 import '../services/local_storage_service.dart';
@@ -279,6 +280,69 @@ class CardFlowNotifier extends StateNotifier<CardFlowAppState> {
         plannerConfig: state.config.copyWith(monthlyOverrides: const {}),
       ),
       toast: '1~12월 예상 지출표를 자동 계산값으로 되돌렸습니다.',
+    );
+  }
+
+  // ===== Planned Extra Installments (Expected Statement Simulator) =====
+
+  Future<void> addPlannedInstallment({
+    required String name,
+    required int totalAmount,
+    required int months,
+    required int startMonth,
+  }) async {
+    final item = PlannedInstallment(
+      id: _uuid.v4(),
+      name: name.trim().isEmpty ? '추가 할부' : name.trim(),
+      totalAmount: totalAmount < 0 ? 0 : totalAmount,
+      months: months.clamp(2, 36),
+      startMonth: startMonth.clamp(1, 12),
+      enabled: true,
+    );
+    final nextList = [...state.config.plannedInstallments, item];
+    await _commit(
+      state.envelope.copyWith(
+        plannerConfig: state.config.copyWith(plannedInstallments: nextList),
+      ),
+      toast: "'${item.name}' (${item.startMonth}월 시작 · ${item.months}개월) 할부를 시뮬레이션에 추가했습니다.",
+    );
+  }
+
+  Future<void> togglePlannedInstallment(String id) async {
+    final nextList = state.config.plannedInstallments
+        .map((p) => p.id == id ? p.copyWith(enabled: !p.enabled) : p)
+        .toList();
+    await updateConfig((c) => c.copyWith(plannedInstallments: nextList));
+  }
+
+  Future<void> deletePlannedInstallment(String id) async {
+    final nextList = state.config.plannedInstallments.where((p) => p.id != id).toList();
+    await _commit(
+      state.envelope.copyWith(
+        plannerConfig: state.config.copyWith(plannedInstallments: nextList),
+      ),
+      toast: '추가 할부 항목을 삭제했습니다.',
+    );
+  }
+
+  Future<void> disableAllPlannedInstallments() async {
+    final nextList = state.config.plannedInstallments
+        .map((p) => p.copyWith(enabled: false))
+        .toList();
+    await _commit(
+      state.envelope.copyWith(
+        plannerConfig: state.config.copyWith(plannedInstallments: nextList),
+      ),
+      toast: '모든 추가 할부를 해제해 기본 조건(할부 무추가)으로 전환했습니다.',
+    );
+  }
+
+  Future<void> clearPlannedInstallments() async {
+    await _commit(
+      state.envelope.copyWith(
+        plannerConfig: state.config.copyWith(plannedInstallments: const []),
+      ),
+      toast: '추가 할부 시뮬레이션 항목을 모두 비웠습니다.',
     );
   }
 
