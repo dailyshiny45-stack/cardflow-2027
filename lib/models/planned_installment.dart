@@ -10,6 +10,7 @@ class PlannedInstallment {
     required this.totalAmount,
     required this.months,
     required this.startMonth,
+    this.cardName = '기타 카드',
     this.enabled = true,
   });
 
@@ -18,6 +19,7 @@ class PlannedInstallment {
   final int totalAmount;
   final int months; // 2..36
   final int startMonth; // 1..12
+  final String cardName;
   final bool enabled;
 
   /// End month index (can exceed 12 if installment carries into 2028).
@@ -53,6 +55,7 @@ class PlannedInstallment {
     int? totalAmount,
     int? months,
     int? startMonth,
+    String? cardName,
     bool? enabled,
   }) {
     return PlannedInstallment(
@@ -61,6 +64,7 @@ class PlannedInstallment {
       totalAmount: totalAmount ?? this.totalAmount,
       months: months ?? this.months,
       startMonth: startMonth ?? this.startMonth,
+      cardName: cardName ?? this.cardName,
       enabled: enabled ?? this.enabled,
     );
   }
@@ -71,6 +75,7 @@ class PlannedInstallment {
         'totalAmount': totalAmount,
         'months': months,
         'startMonth': startMonth,
+        'cardName': cardName,
         'enabled': enabled,
       };
 
@@ -84,12 +89,14 @@ class PlannedInstallment {
     final start = json['startMonth'] is num
         ? (json['startMonth'] as num).round()
         : int.tryParse(json['startMonth']?.toString() ?? '') ?? 1;
+    final rawCard = (json['cardName'] ?? '기타 카드').toString().trim();
     return PlannedInstallment(
       id: (json['id'] ?? '').toString(),
       name: (json['name'] ?? '추가 할부').toString(),
       totalAmount: math.max(0, total),
       months: m.clamp(2, 36),
       startMonth: start.clamp(1, 12),
+      cardName: rawCard.isEmpty ? '기타 카드' : rawCard,
       enabled: (json['enabled'] ?? true) == true,
     );
   }

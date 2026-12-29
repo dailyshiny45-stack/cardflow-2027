@@ -4,6 +4,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/constants/categories.dart';
 import '../core/theme/app_theme.dart';
 import '../core/utils/formatters.dart';
 import '../providers/analytics_provider.dart';
@@ -22,6 +23,7 @@ class _ExpectedStatementTabState extends ConsumerState<ExpectedStatementTab> {
   // New planned installment form
   final _nameCtrl = TextEditingController();
   final _totalCtrl = TextEditingController();
+  String _instCardName = kMajorCardIssuers.first;
   int _instMonths = 6;
   int _startMonth = 1;
   int _selectedMonth = 1;
@@ -141,6 +143,7 @@ class _ExpectedStatementTabState extends ConsumerState<ExpectedStatementTab> {
       totalAmount: total,
       months: _instMonths,
       startMonth: _startMonth,
+      cardName: _instCardName,
     );
     _nameCtrl.clear();
     _totalCtrl.clear();
@@ -725,6 +728,17 @@ class _ExpectedStatementTabState extends ConsumerState<ExpectedStatementTab> {
                       suffixText: '원',
                     ),
                   );
+                  final cardField = DropdownButtonFormField<String>(
+                    initialValue: _instCardName,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: '카드사'),
+                    items: kSelectableCardIssuers
+                        .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setState(() => _instCardName = v);
+                    },
+                  );
                   final monthsField = DropdownButtonFormField<int>(
                     initialValue: _instMonths,
                     isExpanded: true,
@@ -767,7 +781,13 @@ class _ExpectedStatementTabState extends ConsumerState<ExpectedStatementTab> {
                       children: [
                         nameField,
                         const SizedBox(height: 10),
-                        amountField,
+                        Row(
+                          children: [
+                            Expanded(flex: 3, child: amountField),
+                            const SizedBox(width: 8),
+                            Expanded(flex: 2, child: cardField),
+                          ],
+                        ),
                         const SizedBox(height: 10),
                         Row(
                           children: [
@@ -786,6 +806,8 @@ class _ExpectedStatementTabState extends ConsumerState<ExpectedStatementTab> {
                     children: [
                       Expanded(flex: 3, child: nameField),
                       const SizedBox(width: 8),
+                      Expanded(flex: 2, child: cardField),
+                      const SizedBox(width: 8),
                       Expanded(flex: 3, child: amountField),
                       const SizedBox(width: 8),
                       Expanded(flex: 2, child: monthsField),
@@ -800,8 +822,8 @@ class _ExpectedStatementTabState extends ConsumerState<ExpectedStatementTab> {
               if (previewTotal > 0) ...[
                 const SizedBox(height: 8),
                 Text(
-                  '예상 월 납부액: 약 ${fmtKRW(previewMonthly)} × $_instMonths개월 '
-                  '(2027년 $_startMonth월 ~ ${previewEndMonth <= 12 ? '$previewEndMonth월' : '12월 + 2028년 이월 ${previewEndMonth - 12}개월'})',
+                  '예상 월 납부액: 약 ${fmtKRW(previewMonthly)} × $_instMonths개월 ($_instCardName · '
+                  '2027년 $_startMonth월 ~ ${previewEndMonth <= 12 ? '$previewEndMonth월' : '12월 + 2028년 이월 ${previewEndMonth - 12}개월'})',
                   style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
@@ -885,7 +907,7 @@ class _ExpectedStatementTabState extends ConsumerState<ExpectedStatementTab> {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                '총 ${fmtKRW(item.totalAmount)} · ${item.months}개월 '
+                                '${item.cardName} · 총 ${fmtKRW(item.totalAmount)} · ${item.months}개월 '
                                 '(${item.startMonth}월 ~ ${item.endMonth <= 12 ? '${item.endMonth}월' : '12월 + 2028년 ${item.endMonth - 12}개월'})',
                                 style: const TextStyle(fontSize: 11.5, color: AppColors.inkMuted),
                               ),
@@ -1603,6 +1625,13 @@ class _SelectedMonthDetailCardState extends State<_SelectedMonthDetailCard> {
               ),
             ],
           ),
+          const SizedBox(height: 14),
+          _CardIssuerBreakdownSection(
+            month: row.month,
+            cardBillExpected: row.cardBillExpected,
+            cardBreakdowns: row.cardBreakdowns,
+            unassignedCardAmount: row.unassignedCardAmount,
+          ),
           const SizedBox(height: 12),
           const Divider(),
           const SizedBox(height: 8),
@@ -1635,6 +1664,233 @@ class _SelectedMonthDetailCardState extends State<_SelectedMonthDetailCard> {
           _BreakdownRow(label: '예상 장보기', amount: row.expectedGrocery, dotColor: AppColors.emerald),
           _BreakdownRow(label: '마통 이자·상환', amount: row.overdraftRepay, dotColor: AppColors.amber),
           _BreakdownRow(label: '월세', amount: row.rent, dotColor: AppColors.slate),
+        ],
+      ),
+    );
+  }
+}
+
+class _CardIssuerBreakdownSection extends StatelessWidget {
+  const _CardIssuerBreakdownSection({
+    required this.month,
+    required this.cardBillExpected,
+    required this.cardBreakdowns,
+    required this.unassignedCardAmount,
+  });
+
+  final int month;
+  final int cardBillExpected;
+  final List<CardIssuerMonthlyBreakdown> cardBreakdowns;
+  final int unassignedCardAmount;
+
+  static (Color accent, Color softBg) _brandColors(String issuer) {
+    return switch (issuer) {
+      '국민카드' => (const Color(0xFFB45309), const Color(0xFFFFFBEB)),
+      '삼성카드' => (const Color(0xFF1D4ED8), const Color(0xFFEFF6FF)),
+      '현대카드' => (const Color(0xFF111827), const Color(0xFFF1F5F9)),
+      '롯데카드' => (const Color(0xFFBE123C), const Color(0xFFFFF1F2)),
+      _ => (AppColors.indigoDark, AppColors.indigoSoft),
+    };
+  }
+
+  static String _composeDetail(CardIssuerMonthlyBreakdown c) {
+    if (c.total <= 0) return '청구 예정 없음';
+    final parts = <String>[];
+    final instTotal = c.existingInstallment + c.addedInstallment;
+    if (instTotal > 0) parts.add('할부 ${fmtMan(instTotal)}');
+    if (c.revolving > 0) parts.add('리볼빙 ${fmtMan(c.revolving)}');
+    if (c.fixedExpense > 0) parts.add('고정 ${fmtMan(c.fixedExpense)}');
+    if (c.expectedGrocery > 0) parts.add('장보기 ${fmtMan(c.expectedGrocery)}');
+    return parts.join(' · ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final majorCards = cardBreakdowns.where((c) => c.isMajor).toList();
+    final otherCards = cardBreakdowns.where((c) => !c.isMajor && c.total > 0).toList();
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.credit_card_rounded, size: 16, color: AppColors.primaryDark),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '$month월 카드사별 예상 청구금액 (국민 · 삼성 · 현대 · 롯데)',
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '합계 ${fmtKRW(cardBillExpected)}',
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.primaryDark,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            '업로드된 명세서의 카드사별 할부·리볼빙·정기결제·장보기 비중을 기준으로 자동 집계됩니다.',
+            style: TextStyle(fontSize: 11, color: AppColors.inkMuted),
+          ),
+          const SizedBox(height: 10),
+          ResponsiveGrid(
+            mobileCols: 2,
+            tabletCols: 4,
+            desktopCols: 4,
+            children: [
+              for (final card in majorCards)
+                _CardIssuerTile(
+                  card: card,
+                  cardBillExpected: cardBillExpected,
+                  accent: _brandColors(card.issuer).$1,
+                  softBg: _brandColors(card.issuer).$2,
+                  detail: _composeDetail(card),
+                ),
+            ],
+          ),
+          if (otherCards.isNotEmpty || unassignedCardAmount > 0) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                for (final other in otherCards)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceMuted,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: Text(
+                      '${other.issuer}: ${fmtKRW(other.total)} (${_composeDetail(other)})',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.inkSecondary,
+                      ),
+                    ),
+                  ),
+                if (unassignedCardAmount > 0)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceMuted,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: Text(
+                      '카드 미지정 (공통 고정·장보기): ${fmtKRW(unassignedCardAmount)}',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.inkMuted,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _CardIssuerTile extends StatelessWidget {
+  const _CardIssuerTile({
+    required this.card,
+    required this.cardBillExpected,
+    required this.accent,
+    required this.softBg,
+    required this.detail,
+  });
+
+  final CardIssuerMonthlyBreakdown card;
+  final int cardBillExpected;
+  final Color accent;
+  final Color softBg;
+  final String detail;
+
+  @override
+  Widget build(BuildContext context) {
+    final pct = cardBillExpected > 0 ? ((card.total / cardBillExpected) * 100).round() : 0;
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: card.total > 0 ? softBg : AppColors.surfaceMuted,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: card.total > 0 ? accent.withValues(alpha: 0.35) : AppColors.border,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  card.issuer,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: card.total > 0 ? accent : AppColors.inkSecondary,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (card.total > 0)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: accent.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '$pct%',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                      color: accent,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              fmtKRW(card.total),
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                color: card.total > 0 ? AppColors.inkPrimary : AppColors.inkMuted,
+              ),
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            detail,
+            style: const TextStyle(fontSize: 10.5, color: AppColors.inkSecondary),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
         ],
       ),
     );

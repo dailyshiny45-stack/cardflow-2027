@@ -93,6 +93,45 @@ String classifyFixedCategory(String merchant, String rawCategory) {
   return '기타 고정지출';
 }
 
+const List<String> kMajorCardIssuers = [
+  '국민카드',
+  '삼성카드',
+  '현대카드',
+  '롯데카드',
+];
+
+const List<String> kSelectableCardIssuers = [
+  '국민카드',
+  '삼성카드',
+  '현대카드',
+  '롯데카드',
+  '신한카드',
+  '하나카드',
+  '우리카드',
+  'NH농협카드',
+  '기타 카드',
+];
+
+/// Normalizes raw card names / Excel filenames into a consistent issuer label
+/// (e.g., "KB국민 WE:SH" -> "국민카드", "삼성 iD" -> "삼성카드", "LOCA" -> "롯데카드").
+String normalizeCardIssuer(String raw) {
+  final s = raw.trim();
+  if (s.isEmpty) return '기타 카드';
+  final lower = s.toLowerCase();
+  if (RegExp(r'국민|kb').hasMatch(lower)) return '국민카드';
+  if (RegExp(r'삼성|samsung').hasMatch(lower)) return '삼성카드';
+  if (RegExp(r'현대|hyundai').hasMatch(lower)) return '현대카드';
+  if (RegExp(r'롯데|lotte|loca|로카').hasMatch(lower)) return '롯데카드';
+  if (RegExp(r'신한|shinhan').hasMatch(lower)) return '신한카드';
+  if (RegExp(r'하나|hana').hasMatch(lower)) return '하나카드';
+  if (RegExp(r'우리|woori').hasMatch(lower)) return '우리카드';
+  if (RegExp(r'농협|nh').hasMatch(lower)) return 'NH농협카드';
+  if (RegExp(r'비씨|bc').hasMatch(lower)) return 'BC카드';
+  if (RegExp(r'카카오|kakao').hasMatch(lower)) return '카카오뱅크';
+  if (RegExp(r'토스|toss').hasMatch(lower)) return '토스뱅크';
+  return s;
+}
+
 List<CardTransaction> defaultSampleTransactions() {
   final now = DateTime.now().toUtc();
   CardTransaction make(

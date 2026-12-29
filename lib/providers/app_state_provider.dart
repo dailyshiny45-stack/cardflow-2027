@@ -290,6 +290,7 @@ class CardFlowNotifier extends StateNotifier<CardFlowAppState> {
     required int totalAmount,
     required int months,
     required int startMonth,
+    String cardName = '기타 카드',
   }) async {
     final item = PlannedInstallment(
       id: _uuid.v4(),
@@ -297,6 +298,7 @@ class CardFlowNotifier extends StateNotifier<CardFlowAppState> {
       totalAmount: totalAmount < 0 ? 0 : totalAmount,
       months: months.clamp(2, 36),
       startMonth: startMonth.clamp(1, 12),
+      cardName: cardName.trim().isEmpty ? '기타 카드' : cardName.trim(),
       enabled: true,
     );
     final nextList = [...state.config.plannedInstallments, item];
@@ -304,7 +306,7 @@ class CardFlowNotifier extends StateNotifier<CardFlowAppState> {
       state.envelope.copyWith(
         plannerConfig: state.config.copyWith(plannedInstallments: nextList),
       ),
-      toast: "'${item.name}' (${item.startMonth}월 시작 · ${item.months}개월) 할부를 시뮬레이션에 추가했습니다.",
+      toast: "'${item.name}' (${item.cardName} · ${item.startMonth}월 시작 · ${item.months}개월) 할부를 추가했습니다.",
     );
   }
 

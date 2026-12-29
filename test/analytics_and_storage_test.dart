@@ -232,6 +232,96 @@ void main() {
       expect(decoded.plannedInstallments.length, 1);
       expect(decoded.plannedInstallments.first.name, '맥북 에어');
       expect(decoded.plannedInstallments.first.amountForMonth(3), 200000);
+
+      // 5) Per-card breakdown (국민, 삼성, 현대, 롯데) reconciles exactly with cardBillExpected
+      expect(normalizeCardIssuer('KB국민 WE:SH'), '국민카드');
+      expect(normalizeCardIssuer('삼성 iD카드'), '삼성카드');
+      expect(normalizeCardIssuer('현대M카드'), '현대카드');
+      expect(normalizeCardIssuer('LOCA 365'), '롯데카드');
+
+      final now = DateTime.utc(2026, 12, 29);
+      final multiCardTxs = [
+        CardTransaction(
+          id: 'kb-1',
+          date: '2026-12-05',
+          cardName: 'KB국민카드',
+          merchant: '국민 할부',
+          category: '쇼핑',
+          brandTag: '기타',
+          payType: '할부',
+          amount: 100000,
+          instTotal: 6,
+          instCurrent: 1,
+          updatedAt: now,
+        ),
+        CardTransaction(
+          id: 'ss-1',
+          date: '2026-12-06',
+          cardName: '삼성카드',
+          merchant: 'SKT 통신',
+          category: '공과금/통신',
+          brandTag: '기타',
+          payType: '일시불',
+          amount: 80000,
+          isRecurring: true,
+          updatedAt: now,
+        ),
+        CardTransaction(
+          id: 'hd-1',
+          date: '2026-12-07',
+          cardName: '현대카드',
+          merchant: '현대 리볼빙',
+          category: '리볼빙/금융',
+          brandTag: '기타',
+          payType: '리볼빙',
+          amount: 1200000,
+          updatedAt: now,
+        ),
+        CardTransaction(
+          id: 'lt-1',
+          date: '2026-12-08',
+          cardName: '롯데카드',
+          merchant: '롯데마트',
+          category: '장보기/마트',
+          brandTag: '기타',
+          payType: '일시불',
+          amount: 200000,
+          updatedAt: now,
+        ),
+      ];
+      final mcCfg = PlannerConfig.initial().copyWith(
+        expectedGroceryMonthly: 300000,
+        plannedInstallments: const [
+          PlannedInstallment(
+            id: 'sim-kb',
+            name: '국민 추가할부',
+            totalAmount: 600000,
+            months: 3,
+            startMonth: 1,
+            cardName: '국민카드',
+          ),
+        ],
+      );
+      final mcSummary = AnalyticsService.computeAnalytics(multiCardTxs, mcCfg);
+      final mcPlan = AnalyticsService.computeSavingsPlan(mcSummary, mcCfg);
+      final mcStmt = AnalyticsService.computeExpectedStatement(
+        summary: mcSummary,
+        plan: mcPlan,
+        fixedItems: const [],
+        config: mcCfg,
+        transactions: multiCardTxs,
+      );
+      final janCards = {for (final c in mcStmt.rows[0].cardBreakdowns) c.issuer: c};
+      expect(janCards['국민카드']?.existingInstallment, 100000);
+      expect(janCards['국민카드']?.addedInstallment, 200000);
+      expect(janCards['국민카드']?.total, 300000);
+      expect(janCards['삼성카드']?.fixedExpense, 80000);
+      expect(janCards['현대카드']?.revolving, mcSummary.monthlyRevInterest);
+      expect(janCards['롯데카드']?.expectedGrocery, 300000);
+      final sumAssigned =
+          mcStmt.rows[0].cardBreakdowns.fold<int>(0, (s, c) => s + c.total) +
+              mcStmt.rows[0].unassignedCardAmount;
+      expect(sumAssigned, mcStmt.rows[0].cardBillExpected);
     });
   });
 }

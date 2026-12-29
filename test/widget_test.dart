@@ -145,6 +145,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('개별 수정됨'), findsOneWidget);
       expect(find.text('820,000원'), findsWidgets);
+      expect(find.textContaining('카드사별 예상 청구금액'), findsOneWidget);
+      expect(find.text('국민카드'), findsWidgets);
+      expect(find.text('삼성카드'), findsWidgets);
+      expect(find.text('현대카드'), findsWidgets);
+      expect(find.text('롯데카드'), findsWidgets);
 
       // Tab 5: 2027 목돈·300만 -> switch Choice B
       await tester.tap(find.text('2027 목돈·300만'));

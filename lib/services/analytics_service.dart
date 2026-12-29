@@ -539,11 +539,39 @@ class AnalyticsService {
   /// - Expected monthly grocery budget (synced from Spending / Savings tabs)
   /// - Overdraft interest & repayment schedule (synced from 2027 Savings choice A/B/C)
   /// - Monthly rent
+  static Map<String, int> _allocateByWeights(int total, Map<String, int> weights) {
+    if (total <= 0 || weights.isEmpty) return const {};
+    var sumW = 0;
+    for (final w in weights.values) {
+      if (w > 0) sumW += w;
+    }
+    if (sumW <= 0) return const {};
+    final out = <String, int>{};
+    var assigned = 0;
+    String? maxKey;
+    var maxWeight = -1;
+    weights.forEach((k, w) {
+      if (w <= 0) return;
+      final share = (total * w) ~/ sumW;
+      out[k] = share;
+      assigned += share;
+      if (w > maxWeight) {
+        maxWeight = w;
+        maxKey = k;
+      }
+    });
+    if (maxKey != null && assigned < total) {
+      out[maxKey!] = (out[maxKey!] ?? 0) + (total - assigned);
+    }
+    return out;
+  }
+
   static ExpectedStatementResult computeExpectedStatement({
     required AnalyticsSummary summary,
     required SavingsPlanResult plan,
     required List<FixedExpenseItem> fixedItems,
     required PlannerConfig config,
+    List<CardTransaction> transactions = const [],
   }) {
     final income = math.max(0, config.monthlyIncome);
     final hasCustomFixedList = fixedItems.isNotEmpty;
@@ -556,6 +584,26 @@ class AnalyticsService {
         : hasCustomFixedList
             ? '월 고정지출 분류 탭 (${fixedItems.length}건)'
             : '카드 자동감지 + 직접입력 고정비';
+
+    // Card-issuer weights derived from uploaded card statements
+    final cutSet = config.cutRecurringIds.toSet();
+    final recurringWeightsByCard = <String, int>{};
+    for (final tx in summary.recurringItems) {
+      if (cutSet.contains(tx.id)) continue;
+      final issuer = normalizeCardIssuer(tx.cardName);
+      recurringWeightsByCard[issuer] = (recurringWeightsByCard[issuer] ?? 0) + tx.amount;
+    }
+    final groceryWeightsByCard = <String, int>{};
+    for (final tx in summary.groceryTxs) {
+      final issuer = normalizeCardIssuer(tx.cardName);
+      groceryWeightsByCard[issuer] = (groceryWeightsByCard[issuer] ?? 0) + tx.amount;
+    }
+    final revolvingWeightsByCard = <String, int>{};
+    for (final tx in transactions) {
+      if (tx.payType != '리볼빙') continue;
+      final issuer = normalizeCardIssuer(tx.cardName);
+      revolvingWeightsByCard[issuer] = (revolvingWeightsByCard[issuer] ?? 0) + tx.amount;
+    }
 
     final activePlanned = config.plannedInstallments.where((p) => p.enabled).toList();
     var runningRevBalance = math.max(0, summary.revolvingTotal);
@@ -585,31 +633,41 @@ class AnalyticsService {
       // 1) Existing installments (zero new installments baseline, overridable per month)
       final existingInst = stOv['inst'] ?? instForecast.amount;
       final existingDetails = <ExpectedStatementLineItem>[];
+      final rawExistingInstByCard = <String, int>{};
       for (final inst in summary.installments) {
         if (m <= inst.remMonths) {
           final nextRound = inst.currM + m;
+          final issuer = normalizeCardIssuer(inst.tx.cardName);
+          rawExistingInstByCard[issuer] =
+              (rawExistingInstByCard[issuer] ?? 0) + inst.tx.amount;
           existingDetails.add(
             ExpectedStatementLineItem(
               name: inst.tx.merchant,
-              detail: '$nextRound/${inst.totalM}회차${m == inst.remMonths ? ' (종료)' : ''}',
+              detail: '$issuer · $nextRound/${inst.totalM}회차${m == inst.remMonths ? ' (종료)' : ''}',
               amount: inst.tx.amount,
             ),
           );
         }
       }
+      final existingInstByCard = stOv.containsKey('inst')
+          ? _allocateByWeights(existingInst, rawExistingInstByCard)
+          : rawExistingInstByCard;
 
       // 2) Optional simulated extra installments
       var addedInst = 0;
       final addedDetails = <ExpectedStatementLineItem>[];
+      final addedInstByCard = <String, int>{};
       for (final p in activePlanned) {
         final amt = p.amountForMonth(m);
         if (amt > 0) {
           final round = (m - p.startMonth) + 1;
+          final issuer = normalizeCardIssuer(p.cardName);
           addedInst += amt;
+          addedInstByCard[issuer] = (addedInstByCard[issuer] ?? 0) + amt;
           addedDetails.add(
             ExpectedStatementLineItem(
               name: p.name,
-              detail: '$round/${p.months}회차 (추가 시뮬레이션)',
+              detail: '$issuer · $round/${p.months}회차 (추가 시뮬레이션)',
               amount: amt,
             ),
           );
@@ -637,13 +695,16 @@ class AnalyticsService {
         revTotal = revInterest + revPrincipal;
         runningRevBalance = math.max(0, runningRevBalance - revPrincipal);
       }
+      final revByCard = _allocateByWeights(revTotal, revolvingWeightsByCard);
 
       // 4) Fixed expenses (excluding rent)
       final fixed = stOv['fixed'] ??
           (config.expectedFixedMonthlyOverride ?? (ov['fixed'] ?? autoFixedExRent));
+      final fixedByCard = _allocateByWeights(fixed, recurringWeightsByCard);
 
       // 5) Expected grocery
       final grocery = stOv['grocery'] ?? (ov['grocery'] ?? plan.expectedGrocery);
+      final groceryByCard = _allocateByWeights(grocery, groceryWeightsByCard);
 
       // 6) Overdraft interest / repayment
       final defaultOd = config.expectedOverdraftMonthlyOverride ?? planRow.odExpense;
@@ -657,6 +718,44 @@ class AnalyticsService {
       final baselineTotal = existingInst + revTotal + fixed + grocery + overdraft + rent;
       final totalPayment = baselineTotal + addedInst;
       final remaining = income - totalPayment;
+
+      // Build per-card breakdown: always include 국민·삼성·현대·롯데 first, then any other active cards
+      final allIssuers = <String>{
+        ...kMajorCardIssuers,
+        ...existingInstByCard.keys,
+        ...addedInstByCard.keys,
+        ...revByCard.keys,
+        ...fixedByCard.keys,
+        ...groceryByCard.keys,
+      };
+      CardIssuerMonthlyBreakdown buildCard(String issuer, bool isMajor) {
+        final eInst = existingInstByCard[issuer] ?? 0;
+        final aInst = addedInstByCard[issuer] ?? 0;
+        final rev = revByCard[issuer] ?? 0;
+        final fx = fixedByCard[issuer] ?? 0;
+        final gr = groceryByCard[issuer] ?? 0;
+        return CardIssuerMonthlyBreakdown(
+          issuer: issuer,
+          existingInstallment: eInst,
+          addedInstallment: aInst,
+          revolving: rev,
+          fixedExpense: fx,
+          expectedGrocery: gr,
+          total: eInst + aInst + rev + fx + gr,
+          isMajor: isMajor,
+        );
+      }
+
+      final majorCards = kMajorCardIssuers.map((iss) => buildCard(iss, true)).toList();
+      final otherCards = allIssuers
+          .where((iss) => !kMajorCardIssuers.contains(iss))
+          .map((iss) => buildCard(iss, false))
+          .where((c) => c.total > 0)
+          .toList()
+        ..sort((a, b) => b.total.compareTo(a.total));
+      final cardBreakdowns = [...majorCards, ...otherCards];
+      final assignedCardSum = cardBreakdowns.fold<int>(0, (s, c) => s + c.total);
+      final unassignedCardAmount = math.max(0, cardExpected - assignedCardSum);
 
       sumExistingInst += existingInst;
       sumAddedInst += addedInst;
@@ -694,6 +793,8 @@ class AnalyticsService {
           endingInstallmentNames: instForecast.endingNames,
           existingInstallmentDetails: existingDetails,
           addedInstallmentDetails: addedDetails,
+          cardBreakdowns: cardBreakdowns,
+          unassignedCardAmount: unassignedCardAmount,
           isCustomized: stOv.isNotEmpty,
         ),
       );
@@ -739,6 +840,28 @@ class AnalyticsService {
   }
 }
 
+class CardIssuerMonthlyBreakdown {
+  const CardIssuerMonthlyBreakdown({
+    required this.issuer,
+    required this.existingInstallment,
+    required this.addedInstallment,
+    required this.revolving,
+    required this.fixedExpense,
+    required this.expectedGrocery,
+    required this.total,
+    required this.isMajor,
+  });
+
+  final String issuer;
+  final int existingInstallment;
+  final int addedInstallment;
+  final int revolving;
+  final int fixedExpense;
+  final int expectedGrocery;
+  final int total;
+  final bool isMajor;
+}
+
 class ExpectedStatementLineItem {
   const ExpectedStatementLineItem({
     required this.name,
@@ -773,6 +896,8 @@ class ExpectedStatementMonthRow {
     required this.endingInstallmentNames,
     required this.existingInstallmentDetails,
     required this.addedInstallmentDetails,
+    this.cardBreakdowns = const [],
+    this.unassignedCardAmount = 0,
     this.isCustomized = false,
   });
 
@@ -796,6 +921,8 @@ class ExpectedStatementMonthRow {
   final List<String> endingInstallmentNames;
   final List<ExpectedStatementLineItem> existingInstallmentDetails;
   final List<ExpectedStatementLineItem> addedInstallmentDetails;
+  final List<CardIssuerMonthlyBreakdown> cardBreakdowns;
+  final int unassignedCardAmount;
   final bool isCustomized;
 }
 

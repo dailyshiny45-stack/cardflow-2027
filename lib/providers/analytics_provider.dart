@@ -25,6 +25,7 @@ final expectedStatementProvider = Provider<ExpectedStatementResult>((ref) {
     plan: plan,
     fixedItems: appState.fixedExpenses,
     config: appState.config,
+    transactions: appState.transactions,
   );
 });
 
