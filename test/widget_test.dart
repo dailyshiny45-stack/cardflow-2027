@@ -112,14 +112,17 @@ void main() {
 
       // Add simulated extra installment
       final instNameField = find.widgetWithText(TextField, '할부 항목명');
-      await tester.ensureVisible(instNameField);
+      await Scrollable.ensureVisible(tester.element(instNameField), alignment: 0.5);
+      await tester.pumpAndSettle();
       await tester.enterText(instNameField, '맥북 시뮬레이션');
       await tester.enterText(
         find.widgetWithText(TextField, '총 결제금액 (원)'),
         '1200000',
       );
+      await tester.pumpAndSettle();
       final addInstBtn = find.widgetWithText(FilledButton, '할부 추가');
-      await tester.ensureVisible(addInstBtn);
+      await Scrollable.ensureVisible(tester.element(addInstBtn), alignment: 0.5);
+      await tester.pumpAndSettle();
       await tester.tap(addInstBtn);
       await tester.pumpAndSettle();
       expect(find.text('맥북 시뮬레이션'), findsWidgets);
@@ -127,14 +130,17 @@ void main() {
 
       // Edit January per-month override
       final editJanBtn = find.text('1월 금액 수정');
-      await tester.ensureVisible(editJanBtn);
+      await Scrollable.ensureVisible(tester.element(editJanBtn), alignment: 0.5);
+      await tester.pumpAndSettle();
       await tester.tap(editJanBtn);
       await tester.pumpAndSettle();
       final janRentField = find.widgetWithText(TextField, '월세');
-      await tester.ensureVisible(janRentField);
+      await Scrollable.ensureVisible(tester.element(janRentField), alignment: 0.5);
+      await tester.pumpAndSettle();
       await tester.enterText(janRentField, '820000');
       final saveJanBtn = find.text('1월 수정 반영');
-      await tester.ensureVisible(saveJanBtn);
+      await Scrollable.ensureVisible(tester.element(saveJanBtn), alignment: 0.5);
+      await tester.pumpAndSettle();
       await tester.tap(saveJanBtn);
       await tester.pumpAndSettle();
       expect(find.text('개별 수정됨'), findsOneWidget);
