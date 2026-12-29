@@ -249,78 +249,81 @@ class _CardFlowShellState extends ConsumerState<CardFlowShell> with WidgetsBindi
 
         return Scaffold(
           appBar: AppBar(
-            toolbarHeight: useRail ? 64 : 60,
+            toolbarHeight: useRail ? 64 : 68,
             titleSpacing: 12,
-            title: Row(
-              children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    color: AppColors.primary,
-                    borderRadius: BorderRadius.circular(10),
+            title: Padding(
+              padding: EdgeInsets.only(top: useRail ? 0 : 8),
+              child: Row(
+                children: [
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: AppColors.primary,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(Icons.credit_card_rounded, color: Colors.white, size: 20),
                   ),
-                  child: const Icon(Icons.credit_card_rounded, color: Colors.white, size: 20),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (useRail)
-                        Row(
-                          children: [
-                            const Text(
-                              'CardFlow 2027',
-                              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-                            ),
-                            const SizedBox(width: 8),
-                            Flexible(
-                              child: PillBadge(
-                                text: appState.sourceName,
-                                bg: AppColors.surfaceMuted,
-                                fg: AppColors.inkSecondary,
-                                borderColor: AppColors.border,
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (useRail)
+                          Row(
+                            children: [
+                              const Text(
+                                'CardFlow 2027',
+                                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                               ),
-                            ),
-                          ],
-                        )
-                      else ...[
-                        const Text(
-                          'CardFlow 2027',
-                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        Text(
-                          appState.sourceName,
-                          style: const TextStyle(fontSize: 10.5, color: AppColors.inkMuted),
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: PillBadge(
+                                  text: appState.sourceName,
+                                  bg: AppColors.surfaceMuted,
+                                  fg: AppColors.inkSecondary,
+                                  borderColor: AppColors.border,
+                                ),
+                              ),
+                            ],
+                          )
+                        else ...[
+                          const Text(
+                            'CardFlow 2027',
+                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            appState.sourceName,
+                            style: const TextStyle(fontSize: 10.5, color: AppColors.inkMuted),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                        if (useRail)
+                          const Text(
+                            'iPhone · iPad · Windows 통합 카드 분석 · 2027 목돈 플래너 · 실시간 동기화',
+                            style: TextStyle(fontSize: 11, color: AppColors.inkMuted),
+                            overflow: TextOverflow.ellipsis,
+                          ),
                       ],
-                      if (useRail)
-                        const Text(
-                          'iPhone · iPad · Windows 통합 카드 분석 · 2027 목돈 플래너 · 실시간 동기화',
-                          style: TextStyle(fontSize: 11, color: AppColors.inkMuted),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                    ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
             actions: [
               Padding(
-                padding: const EdgeInsets.only(right: 10),
+                padding: EdgeInsets.only(right: 10, top: useRail ? 0 : 8),
                 child: headerActions,
               ),
             ],
             bottom: useRail
                 ? null
                 : PreferredSize(
-                    preferredSize: const Size.fromHeight(46),
+                    preferredSize: const Size.fromHeight(48),
                     child: Container(
-                      height: 46,
+                      height: 48,
                       alignment: Alignment.centerLeft,
                       decoration: const BoxDecoration(
                         border: Border(bottom: BorderSide(color: AppColors.border)),
@@ -334,22 +337,32 @@ class _CardFlowShellState extends ConsumerState<CardFlowShell> with WidgetsBindi
                               ChoiceChip(
                                 selected: appState.activeTabIndex == i,
                                 showCheckmark: false,
-                                avatar: Icon(
-                                  _kNavItems[i].icon,
-                                  size: 15,
-                                  color: appState.activeTabIndex == i
-                                      ? Colors.white
-                                      : AppColors.inkSecondary,
-                                ),
-                                label: Text(
-                                  _kNavItems[i].label,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: appState.activeTabIndex == i
-                                        ? Colors.white
-                                        : AppColors.inkSecondary,
-                                  ),
+                                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                labelPadding: const EdgeInsets.symmetric(horizontal: 2),
+                                label: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      _kNavItems[i].icon,
+                                      size: 15,
+                                      color: appState.activeTabIndex == i
+                                          ? Colors.white
+                                          : AppColors.inkSecondary,
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      _kNavItems[i].label,
+                                      softWrap: false,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: appState.activeTabIndex == i
+                                            ? Colors.white
+                                            : AppColors.inkSecondary,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                                 selectedColor: AppColors.inkPrimary,
                                 backgroundColor: AppColors.surfaceMuted,
