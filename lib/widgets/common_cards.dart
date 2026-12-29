@@ -400,7 +400,7 @@ class _UploadDropBannerState extends State<UploadDropBanner> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              '카드사 이용내역서 엑셀(.xlsx, .xls, .csv) 최대 10개 동시 업로드',
+                              '카드사 이용내역서 엑셀(.xlsx, .xls, .csv) 개수 제한 없이 무제한 동시 업로드',
                               style: TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w700,
@@ -544,17 +544,6 @@ class _UploadReportBanner extends StatelessWidget {
                   Text(
                     '• ${f.name}: ${f.reason}',
                     style: const TextStyle(fontSize: 11.5, color: AppColors.roseDark),
-                  ),
-                ],
-                if (report.isTruncated) ...[
-                  const SizedBox(height: 4),
-                  const Text(
-                    '• 최대 10개 파일까지만 처리되었습니다.',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.amberDark,
-                    ),
                   ),
                 ],
               ],

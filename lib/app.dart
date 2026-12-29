@@ -170,7 +170,7 @@ class _CardFlowShellState extends ConsumerState<CardFlowShell> with WidgetsBindi
                   textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                 ),
                 icon: const Icon(Icons.upload_rounded, size: 16),
-                label: const Text('엑셀 업로드 (최대 10개)'),
+                label: const Text('엑셀 업로드 (무제한)'),
               )
             else
               IconButton.filled(

@@ -136,7 +136,7 @@ void main() {
       expect(result.items.first.amount, 12500);
     });
 
-    test('Handles password-protected OLE2 file error and enforces max 10 file limit', () {
+    test('Handles password-protected OLE2 file error and supports unlimited multi-file uploads', () {
       // OLE2 magic + EncryptedPackage marker
       final encryptedBytes = Uint8List.fromList([
         0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1,
@@ -152,13 +152,13 @@ void main() {
         utf8.encode('이용일,가맹점,금액\n2026-12-01,이마트,10000\n'),
       );
       final files = List.generate(
-        12,
+        25,
         (i) => RawUploadFile(name: 'card_$i.csv', bytes: csvBytes),
       );
       final batch = ExcelParserService.parseCardFiles(files);
-      expect(batch.isTruncated, isTrue);
-      expect(batch.succeeded.length, 10);
-      expect(batch.combined.length, 10);
+      expect(batch.isTruncated, isFalse);
+      expect(batch.succeeded.length, 25);
+      expect(batch.combined.length, 25);
     });
 
     test('Parses bank deposits ignoring 출금/잔액 columns and keeping only 입금액', () {

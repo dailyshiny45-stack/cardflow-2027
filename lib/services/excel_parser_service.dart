@@ -13,8 +13,6 @@ import '../core/utils/formatters.dart';
 import '../models/card_transaction.dart';
 import '../models/deposit_record.dart';
 
-const int kMaxUploadFiles = 10;
-
 class RawUploadFile {
   const RawUploadFile({required this.name, required this.bytes});
 
@@ -491,14 +489,12 @@ class ExcelParserService {
     final validFiles = files
         .where((f) => RegExp(r'\.(xlsx|xls|csv)$', caseSensitive: false).hasMatch(f.name))
         .toList();
-    final isTruncated = validFiles.length > kMaxUploadFiles;
-    final target = validFiles.take(kMaxUploadFiles).toList();
 
     final succeeded = <SingleCardParseResult>[];
     final failed = <SingleCardParseResult>[];
     final combined = <CardTransaction>[];
 
-    for (final file in target) {
+    for (final file in validFiles) {
       final result = parseSingleCardFile(file);
       if (result.items.isNotEmpty) {
         succeeded.add(result);
@@ -512,7 +508,7 @@ class ExcelParserService {
       succeeded: succeeded,
       failed: failed,
       combined: combined,
-      isTruncated: isTruncated,
+      isTruncated: false,
     );
   }
 
@@ -616,14 +612,12 @@ class ExcelParserService {
     final validFiles = files
         .where((f) => RegExp(r'\.(xlsx|xls|csv)$', caseSensitive: false).hasMatch(f.name))
         .toList();
-    final isTruncated = validFiles.length > kMaxUploadFiles;
-    final target = validFiles.take(kMaxUploadFiles).toList();
 
     final records = <DepositRecord>[];
     var succeededCount = 0;
     final failedFiles = <String>[];
 
-    for (final file in target) {
+    for (final file in validFiles) {
       try {
         final matrices = extractMatrices(file.bytes, file.name);
         var best = <DepositRecord>[];
@@ -646,7 +640,7 @@ class ExcelParserService {
       records: records,
       succeededCount: succeededCount,
       failedFiles: failedFiles,
-      isTruncated: isTruncated,
+      isTruncated: false,
     );
   }
 }
