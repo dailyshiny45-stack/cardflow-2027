@@ -6,6 +6,8 @@ class PlannerConfig {
     this.monthlyRent = 750000,
     this.extraFixedManual = 0,
     this.expectedGroceryMonthly = 0,
+    this.expectedFixedMonthlyOverride,
+    this.expectedOverdraftMonthlyOverride,
     this.targetSavings = 800000,
     this.extraTrimPct = 10,
     this.revolvingApr = 17.5,
@@ -17,6 +19,7 @@ class PlannerConfig {
     this.janCardOverride = 3500000,
     this.janChoiceMode = 'A',
     this.monthlyOverrides = const {},
+    this.statementOverrides = const {},
     this.groceryCheckWeekly = true,
     this.groceryCheckDelivery = true,
     this.groceryCheckCard = true,
@@ -29,6 +32,8 @@ class PlannerConfig {
   final int monthlyRent;
   final int extraFixedManual;
   final int expectedGroceryMonthly;
+  final int? expectedFixedMonthlyOverride;
+  final int? expectedOverdraftMonthlyOverride;
   final int targetSavings;
   final int extraTrimPct;
   final double revolvingApr;
@@ -40,6 +45,7 @@ class PlannerConfig {
   final int janCardOverride;
   final String janChoiceMode; // 'A' | 'B' | 'C'
   final Map<int, Map<String, int>> monthlyOverrides;
+  final Map<int, Map<String, int>> statementOverrides;
   final bool groceryCheckWeekly;
   final bool groceryCheckDelivery;
   final bool groceryCheckCard;
@@ -56,6 +62,10 @@ class PlannerConfig {
     int? monthlyRent,
     int? extraFixedManual,
     int? expectedGroceryMonthly,
+    int? expectedFixedMonthlyOverride,
+    bool clearExpectedFixedMonthlyOverride = false,
+    int? expectedOverdraftMonthlyOverride,
+    bool clearExpectedOverdraftMonthlyOverride = false,
     int? targetSavings,
     int? extraTrimPct,
     double? revolvingApr,
@@ -67,6 +77,7 @@ class PlannerConfig {
     int? janCardOverride,
     String? janChoiceMode,
     Map<int, Map<String, int>>? monthlyOverrides,
+    Map<int, Map<String, int>>? statementOverrides,
     bool? groceryCheckWeekly,
     bool? groceryCheckDelivery,
     bool? groceryCheckCard,
@@ -79,6 +90,12 @@ class PlannerConfig {
       monthlyRent: monthlyRent ?? this.monthlyRent,
       extraFixedManual: extraFixedManual ?? this.extraFixedManual,
       expectedGroceryMonthly: expectedGroceryMonthly ?? this.expectedGroceryMonthly,
+      expectedFixedMonthlyOverride: clearExpectedFixedMonthlyOverride
+          ? null
+          : (expectedFixedMonthlyOverride ?? this.expectedFixedMonthlyOverride),
+      expectedOverdraftMonthlyOverride: clearExpectedOverdraftMonthlyOverride
+          ? null
+          : (expectedOverdraftMonthlyOverride ?? this.expectedOverdraftMonthlyOverride),
       targetSavings: targetSavings ?? this.targetSavings,
       extraTrimPct: extraTrimPct ?? this.extraTrimPct,
       revolvingApr: revolvingApr ?? this.revolvingApr,
@@ -90,6 +107,7 @@ class PlannerConfig {
       janCardOverride: janCardOverride ?? this.janCardOverride,
       janChoiceMode: janChoiceMode ?? this.janChoiceMode,
       monthlyOverrides: monthlyOverrides ?? this.monthlyOverrides,
+      statementOverrides: statementOverrides ?? this.statementOverrides,
       groceryCheckWeekly: groceryCheckWeekly ?? this.groceryCheckWeekly,
       groceryCheckDelivery: groceryCheckDelivery ?? this.groceryCheckDelivery,
       groceryCheckCard: groceryCheckCard ?? this.groceryCheckCard,
@@ -104,11 +122,19 @@ class PlannerConfig {
     monthlyOverrides.forEach((month, fields) {
       overridesJson[month.toString()] = Map<String, int>.from(fields);
     });
+    final stmtOverridesJson = <String, Map<String, int>>{};
+    statementOverrides.forEach((month, fields) {
+      stmtOverridesJson[month.toString()] = Map<String, int>.from(fields);
+    });
     return {
       'monthlyIncome': monthlyIncome,
       'monthlyRent': monthlyRent,
       'extraFixedManual': extraFixedManual,
       'expectedGroceryMonthly': expectedGroceryMonthly,
+      if (expectedFixedMonthlyOverride != null)
+        'expectedFixedMonthlyOverride': expectedFixedMonthlyOverride,
+      if (expectedOverdraftMonthlyOverride != null)
+        'expectedOverdraftMonthlyOverride': expectedOverdraftMonthlyOverride,
       'targetSavings': targetSavings,
       'extraTrimPct': extraTrimPct,
       'revolvingApr': revolvingApr,
@@ -120,6 +146,7 @@ class PlannerConfig {
       'janCardOverride': janCardOverride,
       'janChoiceMode': janChoiceMode,
       'monthlyOverrides': overridesJson,
+      'statementOverrides': stmtOverridesJson,
       'groceryChecks': {
         'weekly': groceryCheckWeekly,
         'delivery': groceryCheckDelivery,
@@ -131,11 +158,10 @@ class PlannerConfig {
     };
   }
 
-  factory PlannerConfig.fromJson(Map<String, dynamic> json) {
-    final overrides = <int, Map<String, int>>{};
-    final rawOv = json['monthlyOverrides'];
-    if (rawOv is Map) {
-      rawOv.forEach((key, val) {
+  static Map<int, Map<String, int>> _parseMonthlyMap(dynamic raw) {
+    final out = <int, Map<String, int>>{};
+    if (raw is Map) {
+      raw.forEach((key, val) {
         final month = int.tryParse(key.toString());
         if (month != null && val is Map) {
           final fieldMap = <String, int>{};
@@ -145,10 +171,18 @@ class PlannerConfig {
               fieldMap[fk.toString()] = parsedVal;
             }
           });
-          overrides[month] = fieldMap;
+          if (fieldMap.isNotEmpty) {
+            out[month] = fieldMap;
+          }
         }
       });
     }
+    return out;
+  }
+
+  factory PlannerConfig.fromJson(Map<String, dynamic> json) {
+    final overrides = _parseMonthlyMap(json['monthlyOverrides']);
+    final stmtOverrides = _parseMonthlyMap(json['statementOverrides']);
 
     final checks = json['groceryChecks'];
     final weekly = checks is Map ? (checks['weekly'] ?? true) == true : (json['groceryCheckWeekly'] ?? true) == true;
@@ -175,6 +209,8 @@ class PlannerConfig {
       monthlyRent: _asInt(json['monthlyRent'], 750000),
       extraFixedManual: _asInt(json['extraFixedManual'], 0),
       expectedGroceryMonthly: _asInt(json['expectedGroceryMonthly'], 0),
+      expectedFixedMonthlyOverride: _asNullableInt(json['expectedFixedMonthlyOverride']),
+      expectedOverdraftMonthlyOverride: _asNullableInt(json['expectedOverdraftMonthlyOverride']),
       targetSavings: _asInt(json['targetSavings'], 800000),
       extraTrimPct: _asInt(json['extraTrimPct'], 10),
       revolvingApr: _asDouble(json['revolvingApr'], 17.5),
@@ -188,6 +224,7 @@ class PlannerConfig {
           ? json['janChoiceMode'].toString()
           : 'A',
       monthlyOverrides: overrides,
+      statementOverrides: stmtOverrides,
       groceryCheckWeekly: weekly,
       groceryCheckDelivery: delivery,
       groceryCheckCard: card,
@@ -201,6 +238,12 @@ class PlannerConfig {
   static int _asInt(dynamic v, int fallback) {
     if (v is num) return v.round();
     return int.tryParse(v?.toString() ?? '') ?? fallback;
+  }
+
+  static int? _asNullableInt(dynamic v) {
+    if (v == null) return null;
+    if (v is num) return v.round();
+    return int.tryParse(v.toString());
   }
 
   static double _asDouble(dynamic v, double fallback) {

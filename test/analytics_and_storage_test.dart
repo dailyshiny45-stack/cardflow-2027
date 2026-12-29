@@ -198,10 +198,37 @@ void main() {
       expect(simStmt.revolvingEndBalanceDec, 0);
       expect(simStmt.rows[8].revolvingTotal, 0);
 
-      // 3) JSON serialization preserves plannedInstallments & revolvingMonthlyPrincipal
-      final json = simCfg.toJson();
+      // 3) Global fixed/overdraft overrides + per-month statementOverrides
+      final editedCfg = simCfg.copyWith(
+        expectedFixedMonthlyOverride: 320000,
+        expectedOverdraftMonthlyOverride: 150000,
+        statementOverrides: {
+          1: {'grocery': 550000, 'rent': 800000, 'inst': 700000},
+        },
+      );
+      final editedStmt = AnalyticsService.computeExpectedStatement(
+        summary: summary,
+        plan: plan,
+        fixedItems: fixedItems,
+        config: editedCfg,
+      );
+      expect(editedStmt.baseFixedExRent, 320000);
+      expect(editedStmt.rows[0].fixedExpense, 320000);
+      expect(editedStmt.rows[0].overdraftRepay, 150000);
+      expect(editedStmt.rows[0].expectedGrocery, 550000);
+      expect(editedStmt.rows[0].rent, 800000);
+      expect(editedStmt.rows[0].existingInstallment, 700000);
+      expect(editedStmt.rows[0].isCustomized, isTrue);
+      expect(editedStmt.rows[1].isCustomized, isFalse);
+      expect(editedStmt.customizedMonthCount, 1);
+
+      // 4) JSON serialization preserves all Expected Statement edits & plannedInstallments
+      final json = editedCfg.toJson();
       final decoded = PlannerConfig.fromJson(json);
       expect(decoded.revolvingMonthlyPrincipal, 200000);
+      expect(decoded.expectedFixedMonthlyOverride, 320000);
+      expect(decoded.expectedOverdraftMonthlyOverride, 150000);
+      expect(decoded.statementOverrides[1]?['grocery'], 550000);
       expect(decoded.plannedInstallments.length, 1);
       expect(decoded.plannedInstallments.first.name, '맥북 에어');
       expect(decoded.plannedInstallments.first.amountForMonth(3), 200000);

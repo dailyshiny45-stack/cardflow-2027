@@ -547,12 +547,15 @@ class AnalyticsService {
   }) {
     final income = math.max(0, config.monthlyIncome);
     final hasCustomFixedList = fixedItems.isNotEmpty;
-    final baseFixedExRent = hasCustomFixedList
+    final autoFixedExRent = hasCustomFixedList
         ? fixedItems.fold<int>(0, (s, e) => s + e.amount)
         : plan.fixedExRent;
-    final fixedSourceLabel = hasCustomFixedList
-        ? '월 고정지출 분류 탭 (${fixedItems.length}건)'
-        : '카드 자동감지 + 직접입력 고정비';
+    final baseFixedExRent = config.expectedFixedMonthlyOverride ?? autoFixedExRent;
+    final fixedSourceLabel = config.expectedFixedMonthlyOverride != null
+        ? '예상 명세서 직접 수정'
+        : hasCustomFixedList
+            ? '월 고정지출 분류 탭 (${fixedItems.length}건)'
+            : '카드 자동감지 + 직접입력 고정비';
 
     final activePlanned = config.plannedInstallments.where((p) => p.enabled).toList();
     var runningRevBalance = math.max(0, summary.revolvingTotal);
@@ -577,9 +580,10 @@ class AnalyticsService {
       final instForecast = summary.monthly2027Inst[m - 1];
       final planRow = plan.monthlyRows[m - 1];
       final ov = config.monthlyOverrides[m] ?? const {};
+      final stOv = config.statementOverrides[m] ?? const {};
 
-      // 1) Existing installments (zero new installments baseline)
-      final existingInst = instForecast.amount;
+      // 1) Existing installments (zero new installments baseline, overridable per month)
+      final existingInst = stOv['inst'] ?? instForecast.amount;
       final existingDetails = <ExpectedStatementLineItem>[];
       for (final inst in summary.installments) {
         if (m <= inst.remMonths) {
@@ -612,27 +616,41 @@ class AnalyticsService {
         }
       }
 
-      // 3) Revolving interest + optional principal repayment
-      var revInterest = 0;
-      var revPrincipal = 0;
+      // 3) Revolving interest + optional principal repayment (overridable per month)
+      var autoRevInterest = 0;
+      var autoRevPrincipal = 0;
       if (runningRevBalance > 0) {
-        revInterest = (runningRevBalance * (config.revolvingApr / 100.0) / 12.0).round();
-        revPrincipal = math.min(runningRevBalance, monthlyRevPrincipalTarget);
+        autoRevInterest = (runningRevBalance * (config.revolvingApr / 100.0) / 12.0).round();
+        autoRevPrincipal = math.min(runningRevBalance, monthlyRevPrincipalTarget);
+      }
+      int revInterest;
+      int revPrincipal;
+      int revTotal;
+      if (stOv.containsKey('revolving')) {
+        revTotal = math.max(0, stOv['revolving']!);
+        revInterest = math.min(revTotal, autoRevInterest);
+        revPrincipal = math.max(0, revTotal - revInterest);
+        runningRevBalance = math.max(0, runningRevBalance - revPrincipal);
+      } else {
+        revInterest = autoRevInterest;
+        revPrincipal = autoRevPrincipal;
+        revTotal = revInterest + revPrincipal;
         runningRevBalance = math.max(0, runningRevBalance - revPrincipal);
       }
-      final revTotal = revInterest + revPrincipal;
 
       // 4) Fixed expenses (excluding rent)
-      final fixed = ov['fixed'] ?? baseFixedExRent;
+      final fixed = stOv['fixed'] ??
+          (config.expectedFixedMonthlyOverride ?? (ov['fixed'] ?? autoFixedExRent));
 
       // 5) Expected grocery
-      final grocery = ov['grocery'] ?? plan.expectedGrocery;
+      final grocery = stOv['grocery'] ?? (ov['grocery'] ?? plan.expectedGrocery);
 
       // 6) Overdraft interest / repayment
-      final overdraft = planRow.odExpense;
+      final defaultOd = config.expectedOverdraftMonthlyOverride ?? planRow.odExpense;
+      final overdraft = stOv['od'] ?? defaultOd;
 
       // 7) Monthly rent
-      final rent = planRow.rent;
+      final rent = stOv['rent'] ?? planRow.rent;
 
       final cardExpected = existingInst + addedInst + revTotal + fixed + grocery;
       final nonCardExpected = rent + overdraft;
@@ -676,6 +694,7 @@ class AnalyticsService {
           endingInstallmentNames: instForecast.endingNames,
           existingInstallmentDetails: existingDetails,
           addedInstallmentDetails: addedDetails,
+          isCustomized: stOv.isNotEmpty,
         ),
       );
     }
@@ -690,6 +709,7 @@ class AnalyticsService {
     return ExpectedStatementResult(
       rows: rows,
       monthlyIncome: income,
+      autoFixedExRent: autoFixedExRent,
       baseFixedExRent: baseFixedExRent,
       fixedSourceLabel: fixedSourceLabel,
       baseExpectedGrocery: plan.expectedGrocery,
@@ -698,6 +718,7 @@ class AnalyticsService {
       revolvingEndBalanceDec: runningRevBalance,
       activeOverdraftMode: plan.activeMode,
       activePlannedCount: activePlanned.length,
+      customizedMonthCount: rows.where((r) => r.isCustomized).length,
       sumExistingInstallment: sumExistingInst,
       sumAddedInstallment: sumAddedInst,
       sumRevolving: sumRevolving,
@@ -752,6 +773,7 @@ class ExpectedStatementMonthRow {
     required this.endingInstallmentNames,
     required this.existingInstallmentDetails,
     required this.addedInstallmentDetails,
+    this.isCustomized = false,
   });
 
   final int month;
@@ -774,12 +796,14 @@ class ExpectedStatementMonthRow {
   final List<String> endingInstallmentNames;
   final List<ExpectedStatementLineItem> existingInstallmentDetails;
   final List<ExpectedStatementLineItem> addedInstallmentDetails;
+  final bool isCustomized;
 }
 
 class ExpectedStatementResult {
   const ExpectedStatementResult({
     required this.rows,
     required this.monthlyIncome,
+    required this.autoFixedExRent,
     required this.baseFixedExRent,
     required this.fixedSourceLabel,
     required this.baseExpectedGrocery,
@@ -788,6 +812,7 @@ class ExpectedStatementResult {
     required this.revolvingEndBalanceDec,
     required this.activeOverdraftMode,
     required this.activePlannedCount,
+    required this.customizedMonthCount,
     required this.sumExistingInstallment,
     required this.sumAddedInstallment,
     required this.sumRevolving,
@@ -808,6 +833,7 @@ class ExpectedStatementResult {
 
   final List<ExpectedStatementMonthRow> rows;
   final int monthlyIncome;
+  final int autoFixedExRent;
   final int baseFixedExRent;
   final String fixedSourceLabel;
   final int baseExpectedGrocery;
@@ -816,6 +842,7 @@ class ExpectedStatementResult {
   final int revolvingEndBalanceDec;
   final String activeOverdraftMode;
   final int activePlannedCount;
+  final int customizedMonthCount;
   final int sumExistingInstallment;
   final int sumAddedInstallment;
   final int sumRevolving;

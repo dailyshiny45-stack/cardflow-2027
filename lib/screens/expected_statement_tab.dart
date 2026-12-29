@@ -19,28 +19,56 @@ class ExpectedStatementTab extends ConsumerStatefulWidget {
 }
 
 class _ExpectedStatementTabState extends ConsumerState<ExpectedStatementTab> {
+  // New planned installment form
   final _nameCtrl = TextEditingController();
   final _totalCtrl = TextEditingController();
   int _instMonths = 6;
   int _startMonth = 1;
   int _selectedMonth = 1;
 
-  final _rentCtrl = TextEditingController();
+  // Global monthly default fields (1~12월 일괄 반영)
+  final _incomeCtrl = TextEditingController();
+  final _fixedCtrl = TextEditingController();
   final _groceryCtrl = TextEditingController();
+  final _rentCtrl = TextEditingController();
+  final _overdraftCtrl = TextEditingController();
   final _revPrincipalCtrl = TextEditingController();
+  final _revAprCtrl = TextEditingController();
+
+  final _incomeFocus = FocusNode();
+  final _fixedFocus = FocusNode();
+  final _groceryFocus = FocusNode();
+  final _rentFocus = FocusNode();
+  final _overdraftFocus = FocusNode();
+  final _revPrincipalFocus = FocusNode();
+  final _revAprFocus = FocusNode();
+
+  bool _globalDirty = false;
+  int _lastSyncedRevision = -1;
 
   @override
   void dispose() {
     _nameCtrl.dispose();
     _totalCtrl.dispose();
-    _rentCtrl.dispose();
+    _incomeCtrl.dispose();
+    _fixedCtrl.dispose();
     _groceryCtrl.dispose();
+    _rentCtrl.dispose();
+    _overdraftCtrl.dispose();
     _revPrincipalCtrl.dispose();
+    _revAprCtrl.dispose();
+    _incomeFocus.dispose();
+    _fixedFocus.dispose();
+    _groceryFocus.dispose();
+    _rentFocus.dispose();
+    _overdraftFocus.dispose();
+    _revPrincipalFocus.dispose();
+    _revAprFocus.dispose();
     super.dispose();
   }
 
-  void _syncController(TextEditingController ctrl, String value) {
-    if (ctrl.text != value && !ctrl.selection.isValid) {
+  void _syncTextIfUnfocused(TextEditingController ctrl, FocusNode focus, String value) {
+    if (!focus.hasFocus && ctrl.text != value) {
       ctrl.text = value;
     }
   }
@@ -48,6 +76,56 @@ class _ExpectedStatementTabState extends ConsumerState<ExpectedStatementTab> {
   int _parseWon(String raw) {
     final cleaned = raw.replaceAll(RegExp(r'[^0-9]'), '');
     return int.tryParse(cleaned) ?? 0;
+  }
+
+  int? _parseOptionalWon(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final cleaned = trimmed.replaceAll(RegExp(r'[^0-9]'), '');
+    if (cleaned.isEmpty) return null;
+    return int.tryParse(cleaned);
+  }
+
+  double _parseApr(String raw, double fallback) {
+    final cleaned = raw.replaceAll(RegExp(r'[^0-9.]'), '');
+    return double.tryParse(cleaned) ?? fallback;
+  }
+
+  Future<void> _applyGlobalChanges(CardFlowNotifier notifier, double currentApr) async {
+    final income = _parseWon(_incomeCtrl.text);
+    final rent = _parseWon(_rentCtrl.text);
+    final grocery = _parseWon(_groceryCtrl.text);
+    final fixedOpt = _parseOptionalWon(_fixedCtrl.text);
+    final overdraftOpt = _parseOptionalWon(_overdraftCtrl.text);
+    final revPrin = _parseWon(_revPrincipalCtrl.text);
+    final revApr = _parseApr(_revAprCtrl.text, currentApr);
+
+    await notifier.applyExpectedStatementDefaults(
+      monthlyIncome: income,
+      monthlyRent: rent,
+      expectedGroceryMonthly: grocery,
+      expectedFixedMonthlyOverride: fixedOpt,
+      clearFixedOverride: fixedOpt == null,
+      expectedOverdraftMonthlyOverride: overdraftOpt,
+      clearOverdraftOverride: overdraftOpt == null,
+      revolvingMonthlyPrincipal: revPrin,
+      revolvingApr: revApr,
+    );
+    if (mounted) {
+      FocusScope.of(context).unfocus();
+      setState(() => _globalDirty = false);
+    }
+  }
+
+  Future<void> _resetGlobalChanges(CardFlowNotifier notifier) async {
+    await notifier.resetExpectedStatementDefaults();
+    if (mounted) {
+      FocusScope.of(context).unfocus();
+      setState(() {
+        _globalDirty = false;
+        _lastSyncedRevision = -1;
+      });
+    }
   }
 
   Future<void> _submitPlannedInstallment(CardFlowNotifier notifier) async {
@@ -78,15 +156,39 @@ class _ExpectedStatementTabState extends ConsumerState<ExpectedStatementTab> {
     final plan = ref.watch(savingsPlanProvider);
     final cfg = appState.config;
 
-    _syncController(_rentCtrl, cfg.monthlyRent.toString());
-    _syncController(
-      _groceryCtrl,
-      cfg.expectedGroceryMonthly > 0 ? cfg.expectedGroceryMonthly.toString() : '',
-    );
-    _syncController(
-      _revPrincipalCtrl,
-      cfg.revolvingMonthlyPrincipal > 0 ? cfg.revolvingMonthlyPrincipal.toString() : '',
-    );
+    // Sync controllers from state when not actively editing unsaved changes
+    if (!_globalDirty || _lastSyncedRevision != appState.envelope.revision) {
+      if (!_globalDirty) {
+        _syncTextIfUnfocused(_incomeCtrl, _incomeFocus, cfg.monthlyIncome.toString());
+        _syncTextIfUnfocused(
+          _fixedCtrl,
+          _fixedFocus,
+          cfg.expectedFixedMonthlyOverride != null
+              ? cfg.expectedFixedMonthlyOverride.toString()
+              : '',
+        );
+        _syncTextIfUnfocused(
+          _groceryCtrl,
+          _groceryFocus,
+          cfg.expectedGroceryMonthly > 0 ? cfg.expectedGroceryMonthly.toString() : '',
+        );
+        _syncTextIfUnfocused(_rentCtrl, _rentFocus, cfg.monthlyRent.toString());
+        _syncTextIfUnfocused(
+          _overdraftCtrl,
+          _overdraftFocus,
+          cfg.expectedOverdraftMonthlyOverride != null
+              ? cfg.expectedOverdraftMonthlyOverride.toString()
+              : '',
+        );
+        _syncTextIfUnfocused(
+          _revPrincipalCtrl,
+          _revPrincipalFocus,
+          cfg.revolvingMonthlyPrincipal > 0 ? cfg.revolvingMonthlyPrincipal.toString() : '',
+        );
+        _syncTextIfUnfocused(_revAprCtrl, _revAprFocus, cfg.revolvingApr.toStringAsFixed(1));
+        _lastSyncedRevision = appState.envelope.revision;
+      }
+    }
 
     final previewTotal = _parseWon(_totalCtrl.text);
     final previewMonthly = previewTotal > 0 ? (previewTotal / _instMonths).round() : 0;
@@ -150,7 +252,9 @@ class _ExpectedStatementTabState extends ConsumerState<ExpectedStatementTab> {
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: Text(
-                          '마통 선택지 ${stmt.activeOverdraftMode} 연동',
+                          cfg.expectedOverdraftMonthlyOverride != null
+                              ? '마통 직접 입력 (${fmtKRW(cfg.expectedOverdraftMonthlyOverride!)}/월)'
+                              : '마통 선택지 ${stmt.activeOverdraftMode} 연동',
                           style: const TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w700,
@@ -172,7 +276,7 @@ class _ExpectedStatementTabState extends ConsumerState<ExpectedStatementTab> {
                   const SizedBox(height: 6),
                   const Text(
                     '기존 할부·리볼빙, 고정지출, 예상 장보기, 마통 이자·상환, 월세를 한눈에 합산합니다. '
-                    '할부를 늘리지 않는 조건이 기본이며, 아래에서 새 할부를 가상 추가해 부담 변화를 바로 비교할 수 있습니다.',
+                    '아래에서 매월 기준 금액이나 특정 월의 금액을 직접 수정해 바로 반영할 수 있습니다.',
                     style: TextStyle(fontSize: 12.5, color: Color(0xFFCBD5E1)),
                   ),
                 ],
@@ -294,8 +398,9 @@ class _ExpectedStatementTabState extends ConsumerState<ExpectedStatementTab> {
         ),
         const SizedBox(height: 16),
 
-        // 3. Linked Inputs & Quick Adjustments
+        // 3. Editable Global Defaults (1~12월 전체 일괄 반영)
         SectionCard(
+          borderColor: _globalDirty ? AppColors.primary : AppColors.border,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -309,19 +414,31 @@ class _ExpectedStatementTabState extends ConsumerState<ExpectedStatementTab> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '연동 항목 확인 & 빠른 금액 조정',
+                        '예상 명세서 금액 직접 수정 (1~12월 일괄 반영)',
                         style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
                       ),
                       Text(
-                        '할부·리볼빙, 소비·장보기, 월 고정지출, 2027 목돈 탭의 자료를 실시간 연동합니다.',
+                        '고정지출, 예상 장보기, 월세, 마통, 월 수입, 리볼빙 상환액을 수정하고 [변경 사항 반영]을 누르면 즉시 계산됩니다.',
                         style: TextStyle(fontSize: 11.5, color: AppColors.inkMuted),
                       ),
                     ],
                   ),
-                  PillBadge(
-                    text: '고정지출 출처: ${stmt.fixedSourceLabel}',
-                    bg: AppColors.indigoSoft,
-                    fg: AppColors.indigoDark,
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      PillBadge(
+                        text: '고정지출: ${stmt.fixedSourceLabel}',
+                        bg: AppColors.indigoSoft,
+                        fg: AppColors.indigoDark,
+                      ),
+                      if (_globalDirty)
+                        const PillBadge(
+                          text: '미반영 수정 있음',
+                          bg: AppColors.amberSoft,
+                          fg: AppColors.amberDark,
+                        ),
+                    ],
                   ),
                 ],
               ),
@@ -331,34 +448,91 @@ class _ExpectedStatementTabState extends ConsumerState<ExpectedStatementTab> {
                 tabletCols: 2,
                 desktopCols: 3,
                 children: [
-                  _QuickAmountField(
-                    label: '월세 (매월)',
-                    controller: _rentCtrl,
-                    helperText: '현재 설정: ${fmtKRW(stmt.baseRent)}/월',
-                    onSubmittedValue: (v) =>
-                        notifier.updateConfig((c) => c.copyWith(monthlyRent: v)),
+                  _EditableAmountField(
+                    label: '고정지출 (월세 제외)',
+                    controller: _fixedCtrl,
+                    focusNode: _fixedFocus,
+                    hintText: '비우면 자동 (${fmtKRW(stmt.autoFixedExRent)})',
+                    helperText: cfg.expectedFixedMonthlyOverride != null
+                        ? '직접 수정 적용 중 · 자동연동값 ${fmtKRW(stmt.autoFixedExRent)}'
+                        : '현재 자동연동 적용 중: ${fmtKRW(stmt.autoFixedExRent)}/월',
+                    onChanged: () => setState(() => _globalDirty = true),
+                    onSubmitted: () => _applyGlobalChanges(notifier, cfg.revolvingApr),
                   ),
-                  _QuickAmountField(
+                  _EditableAmountField(
                     label: '예상 장보기 (매월)',
                     controller: _groceryCtrl,
+                    focusNode: _groceryFocus,
                     hintText: '비우면 자동 (${fmtKRW(plan.autoGrocery)})',
-                    helperText: '장보기 탭 자동계산: ${fmtKRW(plan.autoGrocery)}/월',
-                    onSubmittedValue: (v) =>
-                        notifier.updateConfig((c) => c.copyWith(expectedGroceryMonthly: v)),
+                    helperText: cfg.expectedGroceryMonthly > 0
+                        ? '직접 수정 적용 중 · 장보기 탭 자동값 ${fmtKRW(plan.autoGrocery)}'
+                        : '장보기 탭 자동계산 적용 중: ${fmtKRW(plan.autoGrocery)}/월',
+                    onChanged: () => setState(() => _globalDirty = true),
+                    onSubmitted: () => _applyGlobalChanges(notifier, cfg.revolvingApr),
+                  ),
+                  _EditableAmountField(
+                    label: '월세 (매월)',
+                    controller: _rentCtrl,
+                    focusNode: _rentFocus,
+                    helperText: '현재 반영 중: ${fmtKRW(stmt.baseRent)}/월',
+                    onChanged: () => setState(() => _globalDirty = true),
+                    onSubmitted: () => _applyGlobalChanges(notifier, cfg.revolvingApr),
+                  ),
+                  _EditableAmountField(
+                    label: '마통 이자·상환 (매월 직접 입력)',
+                    controller: _overdraftCtrl,
+                    focusNode: _overdraftFocus,
+                    hintText: '비우면 선택지 ${stmt.activeOverdraftMode} 자동 연동',
+                    helperText: cfg.expectedOverdraftMonthlyOverride != null
+                        ? '직접 수정 적용 중 (${fmtKRW(cfg.expectedOverdraftMonthlyOverride!)}/월)'
+                        : '현재 선택지 ${stmt.activeOverdraftMode} 스케줄 적용 중 (연 ${fmtKRW(stmt.sumOverdraft)})',
+                    onChanged: () => setState(() => _globalDirty = true),
+                    onSubmitted: () => _applyGlobalChanges(notifier, cfg.revolvingApr),
+                  ),
+                  _EditableAmountField(
+                    label: '월 수입 (잔여 여력 기준)',
+                    controller: _incomeCtrl,
+                    focusNode: _incomeFocus,
+                    helperText: '현재 반영 중: ${fmtKRW(stmt.monthlyIncome)}/월',
+                    onChanged: () => setState(() => _globalDirty = true),
+                    onSubmitted: () => _applyGlobalChanges(notifier, cfg.revolvingApr),
                   ),
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _QuickAmountField(
-                        label: '리볼빙 월 원금 상환 (선택)',
-                        controller: _revPrincipalCtrl,
-                        hintText: '0 (이자만 납부)',
-                        helperText: stmt.revolvingStartBalance > 0
-                            ? '현재 리볼빙 잔액 ${fmtKRW(stmt.revolvingStartBalance)} · 연 ${cfg.revolvingApr.toStringAsFixed(1)}%'
-                            : '현재 리볼빙 이월 잔액 없음 (0원)',
-                        onSubmittedValue: (v) => notifier.updateConfig(
-                          (c) => c.copyWith(revolvingMonthlyPrincipal: v),
-                        ),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            flex: 3,
+                            child: _EditableAmountField(
+                              label: '리볼빙 월 원금 상환',
+                              controller: _revPrincipalCtrl,
+                              focusNode: _revPrincipalFocus,
+                              hintText: '0 (이자만)',
+                              helperText: stmt.revolvingStartBalance > 0
+                                  ? '잔액 ${fmtMan(stmt.revolvingStartBalance)}'
+                                  : '잔액 없음 (0원)',
+                              onChanged: () => setState(() => _globalDirty = true),
+                              onSubmitted: () => _applyGlobalChanges(notifier, cfg.revolvingApr),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            flex: 2,
+                            child: TextField(
+                              controller: _revAprCtrl,
+                              focusNode: _revAprFocus,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              onChanged: (_) => setState(() => _globalDirty = true),
+                              onSubmitted: (_) => _applyGlobalChanges(notifier, cfg.revolvingApr),
+                              decoration: const InputDecoration(
+                                labelText: '연이율',
+                                suffixText: '%',
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                       if (stmt.revolvingStartBalance > 0) ...[
                         const SizedBox(height: 6),
@@ -371,9 +545,7 @@ class _ExpectedStatementTabState extends ConsumerState<ExpectedStatementTab> {
                               visualDensity: VisualDensity.compact,
                               onPressed: () {
                                 _revPrincipalCtrl.text = '';
-                                notifier.updateConfig(
-                                  (c) => c.copyWith(revolvingMonthlyPrincipal: 0),
-                                );
+                                _applyGlobalChanges(notifier, cfg.revolvingApr);
                               },
                             ),
                             ActionChip(
@@ -385,15 +557,41 @@ class _ExpectedStatementTabState extends ConsumerState<ExpectedStatementTab> {
                               onPressed: () {
                                 final monthly = (stmt.revolvingStartBalance / 12).ceil();
                                 _revPrincipalCtrl.text = monthly.toString();
-                                notifier.updateConfig(
-                                  (c) => c.copyWith(revolvingMonthlyPrincipal: monthly),
-                                );
+                                _applyGlobalChanges(notifier, cfg.revolvingApr);
                               },
                             ),
                           ],
                         ),
                       ],
                     ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  FilledButton.icon(
+                    onPressed: () => _applyGlobalChanges(notifier, cfg.revolvingApr),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _globalDirty ? AppColors.primary : AppColors.inkPrimary,
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    ),
+                    icon: const Icon(Icons.check_circle_outline_rounded, size: 17),
+                    label: Text(
+                      _globalDirty ? '변경 사항 반영 (저장)' : '변경 사항 반영',
+                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => _resetGlobalChanges(notifier),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                    ),
+                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                    label: const Text('자동 연동값으로 복원', style: TextStyle(fontSize: 12)),
                   ),
                 ],
               ),
@@ -412,7 +610,7 @@ class _ExpectedStatementTabState extends ConsumerState<ExpectedStatementTab> {
                       children: [
                         const Expanded(
                           child: Text(
-                            '마통 이자·상환 방식 (2027 목돈 탭 연동)',
+                            '마통 이자·상환 자동 스케줄 (선택 시 위 직접 입력 해제)',
                             style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
                           ),
                         ),
@@ -433,7 +631,8 @@ class _ExpectedStatementTabState extends ConsumerState<ExpectedStatementTab> {
                       children: [
                         for (final choice in plan.janChoices)
                           ChoiceChip(
-                            selected: stmt.activeOverdraftMode == choice.mode,
+                            selected: cfg.expectedOverdraftMonthlyOverride == null &&
+                                stmt.activeOverdraftMode == choice.mode,
                             showCheckmark: false,
                             selectedColor: AppColors.amber,
                             backgroundColor: AppColors.surface,
@@ -446,32 +645,21 @@ class _ExpectedStatementTabState extends ConsumerState<ExpectedStatementTab> {
                               style: TextStyle(
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w700,
-                                color: stmt.activeOverdraftMode == choice.mode
+                                color: (cfg.expectedOverdraftMonthlyOverride == null &&
+                                        stmt.activeOverdraftMode == choice.mode)
                                     ? Colors.white
                                     : AppColors.inkSecondary,
                               ),
                             ),
-                            onSelected: (_) => notifier.setJanChoiceMode(choice.mode),
+                            onSelected: (_) async {
+                              _overdraftCtrl.text = '';
+                              await notifier.updateConfig(
+                                (c) => c.copyWith(clearExpectedOverdraftMonthlyOverride: true),
+                              );
+                              await notifier.setJanChoiceMode(choice.mode);
+                              if (mounted) setState(() => _globalDirty = false);
+                            },
                           ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 12,
-                      runSpacing: 4,
-                      children: [
-                        Text(
-                          '• 고정지출(월세 제외): ${fmtKRW(stmt.baseFixedExRent)}/월',
-                          style: const TextStyle(fontSize: 11.5, color: AppColors.inkSecondary),
-                        ),
-                        Text(
-                          '• 예상 장보기: ${fmtKRW(stmt.baseExpectedGrocery)}/월',
-                          style: const TextStyle(fontSize: 11.5, color: AppColors.inkSecondary),
-                        ),
-                        Text(
-                          '• 월세: ${fmtKRW(stmt.baseRent)}/월',
-                          style: const TextStyle(fontSize: 11.5, color: AppColors.inkSecondary),
-                        ),
                       ],
                     ),
                   ],
@@ -748,7 +936,7 @@ class _ExpectedStatementTabState extends ConsumerState<ExpectedStatementTab> {
               ),
               const SizedBox(height: 2),
               const Text(
-                '막대를 탭하면 해당 월의 상세 명세서가 아래에 표시됩니다.',
+                '막대를 탭하면 해당 월의 상세 명세서가 아래에 표시되며, 금액도 개별 수정할 수 있습니다.',
                 style: TextStyle(fontSize: 11.5, color: AppColors.inkMuted),
               ),
               const SizedBox(height: 16),
@@ -873,11 +1061,15 @@ class _ExpectedStatementTabState extends ConsumerState<ExpectedStatementTab> {
         ),
         const SizedBox(height: 16),
 
-        // 6. Selected Month Detailed Statement Card
+        // 6. Selected Month Detailed Statement Card + Per-Month Direct Editor
         _SelectedMonthDetailCard(
+          key: ValueKey('month-detail-${selectedRow.month}-${appState.envelope.revision}'),
           row: selectedRow,
           monthlyIncome: stmt.monthlyIncome,
           onSelectMonth: (m) => setState(() => _selectedMonth = m),
+          onSaveMonthOverrides: (fields) =>
+              notifier.setStatementMonthOverrides(selectedRow.month, fields),
+          onResetMonthOverrides: () => notifier.clearStatementMonthOverrides(selectedRow.month),
         ),
         const SizedBox(height: 16),
 
@@ -900,15 +1092,33 @@ class _ExpectedStatementTabState extends ConsumerState<ExpectedStatementTab> {
                         style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
                       ),
                       Text(
-                        '행을 탭하면 위 상세 명세서에서 해당 월의 할부 내역을 바로 볼 수 있습니다 (가로 스크롤 지원).',
+                        '행을 탭하면 위 상세 명세서에서 해당 월의 금액을 개별 수정하거나 할부 내역을 볼 수 있습니다.',
                         style: TextStyle(fontSize: 11.5, color: AppColors.inkMuted),
                       ),
                     ],
                   ),
-                  PillBadge(
-                    text: '연간 총 ${fmtKRW(stmt.sumTotalPayment)}',
-                    bg: AppColors.primarySoft,
-                    fg: AppColors.primaryDark,
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      PillBadge(
+                        text: '연간 총 ${fmtKRW(stmt.sumTotalPayment)}',
+                        bg: AppColors.primarySoft,
+                        fg: AppColors.primaryDark,
+                      ),
+                      if (stmt.customizedMonthCount > 0)
+                        OutlinedButton(
+                          onPressed: () => notifier.resetAllStatementOverrides(),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          child: Text(
+                            '개별 수정 복원 (${stmt.customizedMonthCount}개월)',
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                        ),
+                    ],
                   ),
                 ],
               ),
@@ -962,6 +1172,24 @@ class _ExpectedStatementTabState extends ConsumerState<ExpectedStatementTab> {
                                         : AppColors.inkPrimary,
                                   ),
                                 ),
+                                if (r.isCustomized) ...[
+                                  const SizedBox(width: 4),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.indigoSoft,
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: const Text(
+                                      '수정됨',
+                                      style: TextStyle(
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.indigoDark,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                                 if (r.endingInstallmentNames.isNotEmpty) ...[
                                   const SizedBox(width: 4),
                                   Container(
@@ -1070,33 +1298,33 @@ class _ExpectedStatementTabState extends ConsumerState<ExpectedStatementTab> {
   }
 }
 
-class _QuickAmountField extends StatelessWidget {
-  const _QuickAmountField({
+class _EditableAmountField extends StatelessWidget {
+  const _EditableAmountField({
     required this.label,
     required this.controller,
+    required this.focusNode,
     required this.helperText,
-    required this.onSubmittedValue,
+    required this.onChanged,
+    required this.onSubmitted,
     this.hintText,
   });
 
   final String label;
   final TextEditingController controller;
+  final FocusNode focusNode;
   final String helperText;
   final String? hintText;
-  final ValueChanged<int> onSubmittedValue;
-
-  void _commit(String raw) {
-    final cleaned = raw.replaceAll(RegExp(r'[^0-9]'), '');
-    onSubmittedValue(int.tryParse(cleaned) ?? 0);
-  }
+  final VoidCallback onChanged;
+  final VoidCallback onSubmitted;
 
   @override
   Widget build(BuildContext context) {
     return TextField(
       controller: controller,
+      focusNode: focusNode,
       keyboardType: TextInputType.number,
-      onSubmitted: _commit,
-      onChanged: _commit,
+      onChanged: (_) => onChanged(),
+      onSubmitted: (_) => onSubmitted(),
       decoration: InputDecoration(
         labelText: label,
         hintText: hintText,
@@ -1134,19 +1362,79 @@ class _LegendDot extends StatelessWidget {
   }
 }
 
-class _SelectedMonthDetailCard extends StatelessWidget {
+class _SelectedMonthDetailCard extends StatefulWidget {
   const _SelectedMonthDetailCard({
+    super.key,
     required this.row,
     required this.monthlyIncome,
     required this.onSelectMonth,
+    required this.onSaveMonthOverrides,
+    required this.onResetMonthOverrides,
   });
 
   final ExpectedStatementMonthRow row;
   final int monthlyIncome;
   final ValueChanged<int> onSelectMonth;
+  final Future<void> Function(Map<String, int> fields) onSaveMonthOverrides;
+  final Future<void> Function() onResetMonthOverrides;
+
+  @override
+  State<_SelectedMonthDetailCard> createState() => _SelectedMonthDetailCardState();
+}
+
+class _SelectedMonthDetailCardState extends State<_SelectedMonthDetailCard> {
+  bool _editing = false;
+  late final TextEditingController _instCtrl;
+  late final TextEditingController _revCtrl;
+  late final TextEditingController _fixedCtrl;
+  late final TextEditingController _groceryCtrl;
+  late final TextEditingController _odCtrl;
+  late final TextEditingController _rentCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _instCtrl = TextEditingController(text: widget.row.existingInstallment.toString());
+    _revCtrl = TextEditingController(text: widget.row.revolvingTotal.toString());
+    _fixedCtrl = TextEditingController(text: widget.row.fixedExpense.toString());
+    _groceryCtrl = TextEditingController(text: widget.row.expectedGrocery.toString());
+    _odCtrl = TextEditingController(text: widget.row.overdraftRepay.toString());
+    _rentCtrl = TextEditingController(text: widget.row.rent.toString());
+  }
+
+  @override
+  void dispose() {
+    _instCtrl.dispose();
+    _revCtrl.dispose();
+    _fixedCtrl.dispose();
+    _groceryCtrl.dispose();
+    _odCtrl.dispose();
+    _rentCtrl.dispose();
+    super.dispose();
+  }
+
+  int _parse(TextEditingController ctrl) {
+    final cleaned = ctrl.text.replaceAll(RegExp(r'[^0-9]'), '');
+    return int.tryParse(cleaned) ?? 0;
+  }
+
+  Future<void> _saveMonth() async {
+    await widget.onSaveMonthOverrides({
+      'inst': _parse(_instCtrl),
+      'revolving': _parse(_revCtrl),
+      'fixed': _parse(_fixedCtrl),
+      'grocery': _parse(_groceryCtrl),
+      'od': _parse(_odCtrl),
+      'rent': _parse(_rentCtrl),
+    });
+    if (mounted) {
+      setState(() => _editing = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final row = widget.row;
     return SectionCard(
       backgroundColor: const Color(0xFFFAFCFF),
       borderColor: AppColors.primary.withValues(alpha: 0.35),
@@ -1168,15 +1456,48 @@ class _SelectedMonthDetailCard extends StatelessWidget {
                     '2027년 ${row.month}월 예상 명세서 상세',
                     style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
                   ),
+                  if (row.isCustomized) ...[
+                    const SizedBox(width: 6),
+                    const PillBadge(
+                      text: '개별 수정됨',
+                      bg: AppColors.indigoSoft,
+                      fg: AppColors.indigoDark,
+                    ),
+                  ],
                 ],
               ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
+              Wrap(
+                spacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  OutlinedButton.icon(
+                    onPressed: () => setState(() => _editing = !_editing),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    icon: Icon(_editing ? Icons.close : Icons.edit_rounded, size: 14),
+                    label: Text(
+                      _editing ? '닫기' : '${row.month}월 금액 수정',
+                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  if (row.isCustomized)
+                    TextButton(
+                      onPressed: () async {
+                        await widget.onResetMonthOverrides();
+                        if (mounted) setState(() => _editing = false);
+                      },
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      child: const Text('자동값 복원', style: TextStyle(fontSize: 11.5)),
+                    ),
                   IconButton(
                     tooltip: '이전 달',
                     visualDensity: VisualDensity.compact,
-                    onPressed: row.month > 1 ? () => onSelectMonth(row.month - 1) : null,
+                    onPressed: row.month > 1 ? () => widget.onSelectMonth(row.month - 1) : null,
                     icon: const Icon(Icons.chevron_left_rounded),
                   ),
                   Text(
@@ -1186,13 +1507,74 @@ class _SelectedMonthDetailCard extends StatelessWidget {
                   IconButton(
                     tooltip: '다음 달',
                     visualDensity: VisualDensity.compact,
-                    onPressed: row.month < 12 ? () => onSelectMonth(row.month + 1) : null,
+                    onPressed: row.month < 12 ? () => widget.onSelectMonth(row.month + 1) : null,
                     icon: const Icon(Icons.chevron_right_rounded),
                   ),
                 ],
               ),
             ],
           ),
+          if (_editing) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppColors.primary.withValues(alpha: 0.4)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '2027년 ${row.month}월 항목별 금액 직접 수정',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.primaryDark,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  ResponsiveGrid(
+                    mobileCols: 2,
+                    tabletCols: 3,
+                    desktopCols: 3,
+                    children: [
+                      _MonthEditBox(label: '기존 할부', controller: _instCtrl),
+                      _MonthEditBox(label: '리볼빙', controller: _revCtrl),
+                      _MonthEditBox(label: '고정지출', controller: _fixedCtrl),
+                      _MonthEditBox(label: '예상 장보기', controller: _groceryCtrl),
+                      _MonthEditBox(label: '마통 이자·상환', controller: _odCtrl),
+                      _MonthEditBox(label: '월세', controller: _rentCtrl),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: _saveMonth,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        ),
+                        icon: const Icon(Icons.check_rounded, size: 16),
+                        label: Text(
+                          '${row.month}월 수정 반영',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      OutlinedButton(
+                        onPressed: () => setState(() => _editing = false),
+                        child: const Text('취소', style: TextStyle(fontSize: 12)),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 10),
           ResponsiveGrid(
             mobileCols: 1,
@@ -1216,7 +1598,7 @@ class _SelectedMonthDetailCard extends StatelessWidget {
                 value: fmtKRW(row.totalPayment),
                 detail: row.addedInstallment > 0
                     ? '무추가 기준 ${fmtKRW(row.baselineTotalPayment)} (+${fmtKRW(row.addedInstallment)})'
-                    : '수입(${fmtMan(monthlyIncome)}) 대비 ${row.remainingAfterPayment >= 0 ? '+' : ''}${fmtKRW(row.remainingAfterPayment)}',
+                    : '수입(${fmtMan(widget.monthlyIncome)}) 대비 ${row.remainingAfterPayment >= 0 ? '+' : ''}${fmtKRW(row.remainingAfterPayment)}',
                 color: AppColors.inkPrimary,
               ),
             ],
@@ -1224,12 +1606,20 @@ class _SelectedMonthDetailCard extends StatelessWidget {
           const SizedBox(height: 12),
           const Divider(),
           const SizedBox(height: 8),
-          _BreakdownRow(label: '기존 할부 (${row.existingInstallmentDetails.length}건)', amount: row.existingInstallment, dotColor: AppColors.primary),
+          _BreakdownRow(
+            label: '기존 할부 (${row.existingInstallmentDetails.length}건)',
+            amount: row.existingInstallment,
+            dotColor: AppColors.primary,
+          ),
           for (final item in row.existingInstallmentDetails)
             _SubBreakdownRow(name: item.name, detail: item.detail, amount: item.amount),
           if (row.addedInstallmentDetails.isNotEmpty) ...[
             const SizedBox(height: 4),
-            _BreakdownRow(label: '추가 할부 시뮬레이션 (${row.addedInstallmentDetails.length}건)', amount: row.addedInstallment, dotColor: AppColors.purple),
+            _BreakdownRow(
+              label: '추가 할부 시뮬레이션 (${row.addedInstallmentDetails.length}건)',
+              amount: row.addedInstallment,
+              dotColor: AppColors.purple,
+            ),
             for (final item in row.addedInstallmentDetails)
               _SubBreakdownRow(name: item.name, detail: item.detail, amount: item.amount),
           ],
@@ -1246,6 +1636,25 @@ class _SelectedMonthDetailCard extends StatelessWidget {
           _BreakdownRow(label: '마통 이자·상환', amount: row.overdraftRepay, dotColor: AppColors.amber),
           _BreakdownRow(label: '월세', amount: row.rent, dotColor: AppColors.slate),
         ],
+      ),
+    );
+  }
+}
+
+class _MonthEditBox extends StatelessWidget {
+  const _MonthEditBox({required this.label, required this.controller});
+
+  final String label;
+  final TextEditingController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextField(
+      controller: controller,
+      keyboardType: TextInputType.number,
+      decoration: InputDecoration(
+        labelText: label,
+        suffixText: '원',
       ),
     );
   }

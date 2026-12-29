@@ -91,14 +91,29 @@ void main() {
       await tester.tap(find.text('샘플 불러오기'));
       await tester.pumpAndSettle();
 
-      // Tab 2: 예상 명세서 -> verify baseline & add simulated extra installment
+      // Tab 2: 예상 명세서 -> verify baseline, edit fixed/grocery & per-month, and add simulated extra installment
       await tester.tap(find.text('예상 명세서'));
       await tester.pumpAndSettle();
       expect(find.textContaining('기본 조건: 추가 할부 없음'), findsOneWidget);
-      await tester.enterText(
-        find.widgetWithText(TextField, '할부 항목명'),
-        '맥북 시뮬레이션',
-      );
+
+      // Edit global fixed expense & grocery and apply
+      final fixedField = find.widgetWithText(TextField, '고정지출 (월세 제외)');
+      await tester.ensureVisible(fixedField);
+      await tester.enterText(fixedField, '320000');
+      final groceryField = find.widgetWithText(TextField, '예상 장보기 (매월)');
+      await tester.ensureVisible(groceryField);
+      await tester.enterText(groceryField, '450000');
+      final applyBtn = find.widgetWithText(FilledButton, '변경 사항 반영 (저장)');
+      await tester.ensureVisible(applyBtn);
+      await tester.tap(applyBtn);
+      await tester.pumpAndSettle();
+      expect(find.text('320,000원'), findsWidgets);
+      expect(find.text('450,000원'), findsWidgets);
+
+      // Add simulated extra installment
+      final instNameField = find.widgetWithText(TextField, '할부 항목명');
+      await tester.ensureVisible(instNameField);
+      await tester.enterText(instNameField, '맥북 시뮬레이션');
       await tester.enterText(
         find.widgetWithText(TextField, '총 결제금액 (원)'),
         '1200000',
@@ -109,6 +124,21 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('맥북 시뮬레이션'), findsWidgets);
       expect(find.textContaining('추가 할부 1건 시뮬레이션 적용 중'), findsOneWidget);
+
+      // Edit January per-month override
+      final editJanBtn = find.text('1월 금액 수정');
+      await tester.ensureVisible(editJanBtn);
+      await tester.tap(editJanBtn);
+      await tester.pumpAndSettle();
+      final janRentField = find.widgetWithText(TextField, '월세');
+      await tester.ensureVisible(janRentField);
+      await tester.enterText(janRentField, '820000');
+      final saveJanBtn = find.text('1월 수정 반영');
+      await tester.ensureVisible(saveJanBtn);
+      await tester.tap(saveJanBtn);
+      await tester.pumpAndSettle();
+      expect(find.text('개별 수정됨'), findsOneWidget);
+      expect(find.text('820,000원'), findsWidgets);
 
       // Tab 5: 2027 목돈·300만 -> switch Choice B
       await tester.tap(find.text('2027 목돈·300만'));

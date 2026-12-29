@@ -346,6 +346,99 @@ class CardFlowNotifier extends StateNotifier<CardFlowAppState> {
     );
   }
 
+  // ===== Expected Statement Global & Per-Month Overrides =====
+
+  Future<void> applyExpectedStatementDefaults({
+    required int monthlyIncome,
+    required int monthlyRent,
+    required int expectedGroceryMonthly,
+    int? expectedFixedMonthlyOverride,
+    bool clearFixedOverride = false,
+    int? expectedOverdraftMonthlyOverride,
+    bool clearOverdraftOverride = false,
+    required int revolvingMonthlyPrincipal,
+    required double revolvingApr,
+  }) async {
+    final nextCfg = state.config.copyWith(
+      monthlyIncome: monthlyIncome < 0 ? 0 : monthlyIncome,
+      monthlyRent: monthlyRent < 0 ? 0 : monthlyRent,
+      expectedGroceryMonthly: expectedGroceryMonthly < 0 ? 0 : expectedGroceryMonthly,
+      expectedFixedMonthlyOverride:
+          expectedFixedMonthlyOverride != null && expectedFixedMonthlyOverride < 0
+              ? 0
+              : expectedFixedMonthlyOverride,
+      clearExpectedFixedMonthlyOverride: clearFixedOverride,
+      expectedOverdraftMonthlyOverride:
+          expectedOverdraftMonthlyOverride != null && expectedOverdraftMonthlyOverride < 0
+              ? 0
+              : expectedOverdraftMonthlyOverride,
+      clearExpectedOverdraftMonthlyOverride: clearOverdraftOverride,
+      revolvingMonthlyPrincipal: revolvingMonthlyPrincipal < 0 ? 0 : revolvingMonthlyPrincipal,
+      revolvingApr: revolvingApr.clamp(0.0, 40.0),
+    );
+    await _commit(
+      state.envelope.copyWith(plannerConfig: nextCfg),
+      toast: '예상 명세서 기준 금액이 1~12월에 반영되었습니다.',
+    );
+  }
+
+  Future<void> resetExpectedStatementDefaults() async {
+    final nextCfg = state.config.copyWith(
+      expectedGroceryMonthly: 0,
+      clearExpectedFixedMonthlyOverride: true,
+      clearExpectedOverdraftMonthlyOverride: true,
+      revolvingMonthlyPrincipal: 0,
+    );
+    await _commit(
+      state.envelope.copyWith(plannerConfig: nextCfg),
+      toast: '예상 명세서 기준 금액을 자동 연동값으로 되돌렸습니다.',
+    );
+  }
+
+  Future<void> setStatementMonthOverrides(int month, Map<String, int> fields) async {
+    final next = <int, Map<String, int>>{};
+    state.config.statementOverrides.forEach((k, v) {
+      next[k] = Map<String, int>.from(v);
+    });
+    final sanitized = <String, int>{};
+    fields.forEach((k, v) {
+      sanitized[k] = v < 0 ? 0 : v;
+    });
+    if (sanitized.isEmpty) {
+      next.remove(month);
+    } else {
+      next[month] = sanitized;
+    }
+    await _commit(
+      state.envelope.copyWith(
+        plannerConfig: state.config.copyWith(statementOverrides: next),
+      ),
+      toast: '2027년 $month월 예상 명세서 수정 사항이 반영되었습니다.',
+    );
+  }
+
+  Future<void> clearStatementMonthOverrides(int month) async {
+    final next = <int, Map<String, int>>{};
+    state.config.statementOverrides.forEach((k, v) {
+      if (k != month) next[k] = Map<String, int>.from(v);
+    });
+    await _commit(
+      state.envelope.copyWith(
+        plannerConfig: state.config.copyWith(statementOverrides: next),
+      ),
+      toast: '2027년 $month월 항목을 자동 계산값으로 되돌렸습니다.',
+    );
+  }
+
+  Future<void> resetAllStatementOverrides() async {
+    await _commit(
+      state.envelope.copyWith(
+        plannerConfig: state.config.copyWith(statementOverrides: const {}),
+      ),
+      toast: '1~12월 개별 수정 내역을 모두 자동 계산값으로 되돌렸습니다.',
+    );
+  }
+
   // ===== Fixed Expenses =====
 
   Future<int> syncFixedFromCardTransactions() async {
