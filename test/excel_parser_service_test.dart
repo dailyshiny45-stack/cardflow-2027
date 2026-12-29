@@ -254,5 +254,37 @@ void main() {
       expect(febCards['현대카드']?.total, greaterThan(0));
       expect(febCards['롯데카드']?.total, 300000);
     });
+
+    test('Handles 1/1 lumpsum vs 2/6 installment, monthly billing column priority, cancellations, and subtotals', () {
+      // Simulates real KB/Hyundai statement with 이용금액 (full price) + 결제예정금액 (monthly bill),
+      // 1/1 lumpsum, 2/6 installment, negative cancellation, 취소 status, and 일시불 소계.
+      final statement = RawUploadFile(
+        name: '1월 국민카드.csv',
+        bytes: Uint8List.fromList(utf8.encode(
+          '이용일,가맹점명,할부회차,상태,이용금액,결제예정금액\n'
+          '2026-12-01,스타벅스,1/1,정상,12000,12000\n'
+          '2026-12-02,애플스토어,2/6,정상,1200000,200000\n'
+          '2026-12-03,취소가맹점,1/1,정상,50000,50000\n'
+          '2026-12-04,취소가맹점,1/1,정상,-50000,-50000\n'
+          '2026-12-05,승인취소건,1/1,취소,80000,80000\n'
+          ',일시불 소계,,,12000,12000\n'
+          ',할부 소계,,,1200000,200000\n'
+          '합계,,,,,212000\n',
+        )),
+      );
+      final res = ExcelParserService.parseSingleCardFile(statement);
+      expect(res.error, isNull);
+      expect(res.items.length, 2);
+
+      final starbucks = res.items.firstWhere((t) => t.merchant == '스타벅스');
+      expect(starbucks.payType, '일시불');
+      expect(starbucks.amount, 12000);
+
+      final apple = res.items.firstWhere((t) => t.merchant == '애플스토어');
+      expect(apple.payType, '할부');
+      expect(apple.instCurrent, 2);
+      expect(apple.instTotal, 6);
+      expect(apple.amount, 200000); // Picked 결제예정금액, NOT 1,200,000 이용금액!
+    });
   });
 }

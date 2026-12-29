@@ -289,29 +289,51 @@ class ExcelParserService {
         .map((c) => (c ?? '').toString().replaceAll(RegExp(r'\s+'), '').trim())
         .toList();
 
-    final colAmtPrimary = _findColumnIndex(
+    // 3-tier amount column priority:
+    // Tier 1: Monthly billed/scheduled payment amount (e.g. 결제예정금액, 당월청구금액, 결제금액)
+    // Tier 2: Monthly billed principal (e.g. 결제원금, 청구원금, 원금)
+    // Tier 3: General transaction/approval amount (e.g. 이용금액, 승인금액, 금액)
+    final colAmtTier1 = _findColumnIndex(
       headers,
-      RegExp(r'당월청구|이번달청구|청구원금|결제원금|청구금액|청구액', caseSensitive: false),
-      RegExp(r'할인|취소|잔액|수수료|이자|포인트|합계'),
+      RegExp(
+        r'결제예정금액|결제예정액|이번달결제|당월결제|당월청구|이번달청구|청구금액|청구액|결제할금액|실결제금액|결제금액',
+        caseSensitive: false,
+      ),
+      RegExp(r'할인|취소|잔액|수수료|이자|포인트|혜택|적립|합계|누계|총'),
     );
-    final colAmt = colAmtPrimary >= 0
-        ? colAmtPrimary
+    final colAmtTier2 = colAmtTier1 >= 0
+        ? colAmtTier1
+        : _findColumnIndex(
+            headers,
+            RegExp(r'청구원금|결제원금|원금', caseSensitive: false),
+            RegExp(r'잔여|남은|잔액|총|합계|누계|할인|취소|수수료|이자'),
+          );
+    final colAmt = colAmtTier2 >= 0
+        ? colAmtTier2
         : _findColumnIndex(
             headers,
             RegExp(
-              r'결제금액|이용금액|승인금액|매출금액|원화금액|사용금액|금액|원금|amount|price',
+              r'이용금액|승인금액|매출금액|원화금액|사용금액|금액|amount|price',
               caseSensitive: false,
             ),
-            RegExp(r'할인|취소|잔액|수수료|이자|포인트'),
+            RegExp(r'할인|취소|잔액|수수료|이자|포인트|혜택|적립|합계|누계'),
           );
     final colAmtFallback = colAmt >= 0
         ? colAmt
-        : _findColumnIndex(headers, RegExp(r'금액|원금|amount|price', caseSensitive: false));
+        : _findColumnIndex(
+            headers,
+            RegExp(r'금액|원금|amount|price', caseSensitive: false),
+            RegExp(r'할인|취소|잔액|수수료|이자|포인트|혜택|적립'),
+          );
     if (colAmtFallback < 0) return const [];
 
     final colMerchant = _findColumnIndex(
       headers,
       RegExp(r'이용가맹점|가맹점명|가맹점|이용처|사용처|거래처|적요|내용|상호|merchant|desc', caseSensitive: false),
+    );
+    final colStatus = _findColumnIndex(
+      headers,
+      RegExp(r'취소여부|승인상태|매출상태|결제상태|거래상태|상태|status', caseSensitive: false),
     );
     final colCardPrimary = _findColumnIndex(
       headers,
@@ -375,29 +397,50 @@ class ExcelParserService {
     final now = DateTime.now().toUtc();
 
     dynamic cellAt(List<dynamic> row, int idx) => (idx >= 0 && idx < row.length) ? row[idx] : '';
+    final summaryLabelRegex = RegExp(
+      r'(^|\s)(합계|소계|총계|총\s*합계|이용합계|청구합계|결제합계|총\s*이용금액|결제예정금액|누계)$|^(합계|소계|총계|일시불\s*소계|할부\s*소계|국내\s*소계|해외\s*소계|본인\s*합계|카드\s*합계)',
+    );
 
     for (var r = headerIdx + 1; r < matrix.length; r++) {
       final row = matrix[r];
       if (row.isEmpty) continue;
 
       final firstCell = cellAt(row, 0).toString().trim();
-      final rowText = row.map((c) => (c ?? '').toString()).join(' ');
-      if (RegExp(r'^(합계|소계|총계|총\s*합계|이용합계|청구합계)').hasMatch(firstCell)) continue;
-      if (colMerchant >= 0 &&
-          RegExp(r'^(합계|소계|총계|총\s*합계)$').hasMatch(cellAt(row, colMerchant).toString().trim())) {
-        continue;
-      }
-      if (RegExp(r'합계|소계|총계').hasMatch(rowText) &&
-          colDate >= 0 &&
-          cellAt(row, colDate).toString().trim().isEmpty) {
-        continue;
-      }
-
-      final amount = parseAmountCell(cellAt(row, colAmtFallback));
-      if (amount <= 0) continue;
-
       final merchantRaw = cellAt(row, colMerchant).toString().trim();
-      final merchant = merchantRaw.isNotEmpty ? merchantRaw : '결제건 ${parsed.length + 1}';
+      final dateRaw = colDate >= 0 ? cellAt(row, colDate).toString().trim() : '';
+      final rawType = cellAt(row, colPayType).toString().trim();
+      final statusRaw = colStatus >= 0 ? cellAt(row, colStatus).toString().trim() : '';
+      final rowText = row.map((c) => (c ?? '').toString()).join(' ');
+
+      // Skip repeated header rows inside multi-section statements
+      if (merchantRaw == '가맹점명' || merchantRaw == '가맹점' || dateRaw == '이용일' || dateRaw == '이용일자') {
+        continue;
+      }
+
+      // Skip subtotal / grand-total summary rows
+      if (summaryLabelRegex.hasMatch(firstCell) ||
+          summaryLabelRegex.hasMatch(merchantRaw) ||
+          summaryLabelRegex.hasMatch(dateRaw) ||
+          summaryLabelRegex.hasMatch(rawType)) {
+        continue;
+      }
+      if (RegExp(r'합계|소계|총계|누계').hasMatch(rowText) &&
+          colDate >= 0 &&
+          dateRaw.isEmpty &&
+          !RegExp(r'리볼빙|이월').hasMatch(rowText)) {
+        continue;
+      }
+
+      // Skip explicitly cancelled transactions in approval statements
+      if (statusRaw.isNotEmpty && RegExp(r'취소|환불|거절|실패').hasMatch(statusRaw)) {
+        continue;
+      }
+      if (RegExp(r'승인취소|매출취소|전체취소|결제취소').hasMatch(rawType)) {
+        continue;
+      }
+
+      final signedAmount = parseSignedAmountCell(cellAt(row, colAmtFallback));
+      if (signedAmount == 0) continue;
 
       final cardRaw = cellAt(row, colCard).toString().trim();
       final rowIssuer = detectKnownCardIssuer(cardRaw);
@@ -413,39 +456,77 @@ class ExcelParserService {
       } else {
         card = fallbackCardName;
       }
+
+      // Negative amount = cancellation / refund / billing discount:
+      // Never convert to positive; net against matching earlier charge if present.
+      if (signedAmount < 0) {
+        final cancelAmt = -signedAmount;
+        final matchIdx = parsed.lastIndexWhere(
+          (t) =>
+              t.cardName == card &&
+              t.amount == cancelAmt &&
+              (merchantRaw.isEmpty || t.merchant == merchantRaw),
+        );
+        if (matchIdx >= 0) {
+          parsed.removeAt(matchIdx);
+        }
+        continue;
+      }
+
+      final amount = signedAmount;
+      final merchant = merchantRaw.isNotEmpty ? merchantRaw : '결제건 ${parsed.length + 1}';
       final date = colDate >= 0 ? normalizeDateCell(cellAt(row, colDate)) : '2026-12-22';
 
-      final rawType = cellAt(row, colPayType).toString().trim();
       final rawInstTotal = cellAt(row, colInstTotal).toString().trim();
       final rawInstCurr = cellAt(row, colInstCurr).toString().trim();
 
       var payType = '일시불';
+      var instTotal = 1;
+      var instCurrent = 1;
+
       if (RegExp(r'리볼빙|이월').hasMatch(rawType) || RegExp(r'리볼빙|이월').hasMatch(merchant)) {
         payType = '리볼빙';
       } else {
-        final totalDigits = int.tryParse(rawInstTotal.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
-        if (RegExp(r'할부').hasMatch(rawType) ||
-            totalDigits > 1 ||
-            RegExp(r'\d+\s*개월').hasMatch(rawType)) {
-          payType = '할부';
-        }
-      }
-
-      var instTotal = 1;
-      var instCurrent = 1;
-      if (payType == '할부') {
+        // Check explicit "current/total" slash format first (e.g. "2/6", "03/12", "1/1")
+        // Note: "1/1" or "01/01" means 일시불, NOT an installment!
         final slashMatch = RegExp(r'(\d{1,2})\s*/\s*(\d{1,2})').firstMatch(
           '$rawType $rawInstTotal $rawInstCurr',
         );
         if (slashMatch != null) {
-          instCurrent = math.max(1, int.tryParse(slashMatch.group(1)!) ?? 1);
-          instTotal = math.max(2, int.tryParse(slashMatch.group(2)!) ?? 3);
-          if (instCurrent > instTotal) instCurrent = instTotal;
+          final parsedCurr = int.tryParse(slashMatch.group(1)!) ?? 1;
+          final parsedTot = int.tryParse(slashMatch.group(2)!) ?? 1;
+          if (parsedTot >= 2) {
+            payType = '할부';
+            instTotal = parsedTot.clamp(2, 60);
+            instCurrent = parsedCurr.clamp(1, instTotal);
+          }
         } else {
-          final totRaw = rawInstTotal.isNotEmpty ? rawInstTotal : rawType;
-          instTotal = math.max(2, int.tryParse(totRaw.replaceAll(RegExp(r'[^0-9]'), '')) ?? 3);
-          instCurrent = (int.tryParse(rawInstCurr.replaceAll(RegExp(r'[^0-9]'), '')) ?? 1)
-              .clamp(1, instTotal);
+          final monthsMatch = RegExp(r'(\d{1,2})\s*개월').firstMatch('$rawType $rawInstTotal');
+          final plainTotalDigits =
+              int.tryParse(rawInstTotal.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+          final isExplicitInstType =
+              RegExp(r'할부').hasMatch(rawType) && !RegExp(r'일시불|무할부|할부없음').hasMatch(rawType);
+
+          if (monthsMatch != null) {
+            final mVal = int.tryParse(monthsMatch.group(1)!) ?? 1;
+            if (mVal >= 2) {
+              payType = '할부';
+              instTotal = mVal.clamp(2, 60);
+              instCurrent = (int.tryParse(rawInstCurr.replaceAll(RegExp(r'[^0-9]'), '')) ?? 1)
+                  .clamp(1, instTotal);
+            }
+          } else if (plainTotalDigits >= 2 && plainTotalDigits <= 60) {
+            payType = '할부';
+            instTotal = plainTotalDigits;
+            instCurrent = (int.tryParse(rawInstCurr.replaceAll(RegExp(r'[^0-9]'), '')) ?? 1)
+                .clamp(1, instTotal);
+          } else if (isExplicitInstType) {
+            payType = '할부';
+            final typeDigits = int.tryParse(rawType.replaceAll(RegExp(r'[^0-9]'), '')) ?? 3;
+            instTotal = (typeDigits >= 2 && typeDigits <= 60) ? typeDigits : 3;
+            instCurrent = (int.tryParse(rawInstCurr.replaceAll(RegExp(r'[^0-9]'), '')) ?? 1)
+                .clamp(1, instTotal);
+          }
         }
       }
 

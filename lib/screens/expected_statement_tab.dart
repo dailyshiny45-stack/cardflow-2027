@@ -1891,6 +1891,19 @@ class _CardIssuerTile extends StatelessWidget {
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
           ),
+          if (card.uploadedBillTotal > 0) ...[
+            const SizedBox(height: 4),
+            Text(
+              '업로드 합계(일시불 포함): ${fmtKRW(card.uploadedBillTotal)}',
+              style: const TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w600,
+                color: AppColors.inkMuted,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
         ],
       ),
     );

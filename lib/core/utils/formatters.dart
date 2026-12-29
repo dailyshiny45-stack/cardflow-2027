@@ -76,13 +76,21 @@ String normalizeDateCell(dynamic val, {String fallback = '2026-12-22'}) {
   return str.length >= 10 ? str.substring(0, 10) : fallback;
 }
 
-/// Parses an Excel/CSV amount cell to an absolute integer in KRW.
-int parseAmountCell(dynamic val) {
+/// Parses an Excel/CSV amount cell to a signed integer in KRW (preserving negatives
+/// such as "-50,000" or "(50,000)" for card cancellations/refunds).
+int parseSignedAmountCell(dynamic val) {
   if (val == null) return 0;
-  if (val is num) return val.round().abs();
-  final cleaned = val.toString().replaceAll(RegExp(r'[^0-9.\-]'), '');
-  if (cleaned.isEmpty) return 0;
+  if (val is num) return val.isFinite ? val.round() : 0;
+  final raw = val.toString().trim();
+  if (raw.isEmpty) return 0;
+  final isAccountingNegative = raw.startsWith('(') && raw.endsWith(')');
+  final cleaned = raw.replaceAll(RegExp(r'[^0-9.\-]'), '');
+  if (cleaned.isEmpty || cleaned == '-' || cleaned == '.') return 0;
   final parsed = double.tryParse(cleaned);
   if (parsed == null || !parsed.isFinite) return 0;
-  return parsed.round().abs();
+  final rounded = parsed.round();
+  return isAccountingNegative ? -rounded.abs() : rounded;
 }
+
+/// Parses an Excel/CSV amount cell to an absolute integer in KRW.
+int parseAmountCell(dynamic val) => parseSignedAmountCell(val).abs();

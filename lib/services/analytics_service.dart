@@ -599,10 +599,14 @@ class AnalyticsService {
       groceryWeightsByCard[issuer] = (groceryWeightsByCard[issuer] ?? 0) + tx.amount;
     }
     final revolvingWeightsByCard = <String, int>{};
+    final uploadedBillByCard = <String, int>{};
     for (final tx in transactions) {
-      if (tx.payType != '리볼빙') continue;
       final issuer = normalizeCardIssuer(tx.cardName);
-      revolvingWeightsByCard[issuer] = (revolvingWeightsByCard[issuer] ?? 0) + tx.amount;
+      if (tx.payType == '리볼빙') {
+        revolvingWeightsByCard[issuer] = (revolvingWeightsByCard[issuer] ?? 0) + tx.amount;
+      } else {
+        uploadedBillByCard[issuer] = (uploadedBillByCard[issuer] ?? 0) + tx.amount;
+      }
     }
 
     final activePlanned = config.plannedInstallments.where((p) => p.enabled).toList();
@@ -742,6 +746,7 @@ class AnalyticsService {
           fixedExpense: fx,
           expectedGrocery: gr,
           total: eInst + aInst + rev + fx + gr,
+          uploadedBillTotal: uploadedBillByCard[issuer] ?? 0,
           isMajor: isMajor,
         );
       }
@@ -849,6 +854,7 @@ class CardIssuerMonthlyBreakdown {
     required this.fixedExpense,
     required this.expectedGrocery,
     required this.total,
+    this.uploadedBillTotal = 0,
     required this.isMajor,
   });
 
@@ -859,6 +865,7 @@ class CardIssuerMonthlyBreakdown {
   final int fixedExpense;
   final int expectedGrocery;
   final int total;
+  final int uploadedBillTotal;
   final bool isMajor;
 }
 
