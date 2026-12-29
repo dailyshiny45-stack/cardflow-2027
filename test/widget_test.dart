@@ -2,6 +2,7 @@ import 'package:cardflow_2027/app.dart';
 import 'package:cardflow_2027/providers/app_state_provider.dart';
 import 'package:cardflow_2027/providers/sync_provider.dart';
 import 'package:cardflow_2027/services/local_storage_service.dart';
+import 'package:cardflow_2027/services/sync/google_drive_sync_service.dart';
 import 'package:cardflow_2027/services/sync/icloud_sync_service.dart';
 import 'package:cardflow_2027/services/sync/onedrive_sync_service.dart';
 import 'package:flutter/material.dart';
@@ -22,6 +23,7 @@ Future<Widget> _buildTestApp() async {
         return SyncHubNotifier(
           storage: storage,
           appNotifier: notifier,
+          googleDriveService: GoogleDriveSyncService(enableSecureStorage: false),
           iCloudService: ICloudSyncService(),
           oneDriveService: OneDriveSyncService(enableSecureStorage: false),
         );
@@ -124,11 +126,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('미입금 있음'), findsOneWidget);
 
-      // Tab 8: 드라이브 동기화 -> verify iCloud & OneDrive sections visible
+      // Tab 8: 드라이브 동기화 -> verify Google Drive, OneDrive & Cloud-Only mode
       await tester.tap(find.text('드라이브 동기화'));
       await tester.pumpAndSettle();
-      expect(find.text('iCloud 실시간 동기화'), findsOneWidget);
+      expect(find.text('Google Drive 실시간 동기화'), findsOneWidget);
       expect(find.text('OneDrive 실시간 동기화'), findsOneWidget);
+      expect(find.textContaining('클라우드 전용 저장 모드'), findsOneWidget);
 
       expect(tester.takeException(), isNull);
     });

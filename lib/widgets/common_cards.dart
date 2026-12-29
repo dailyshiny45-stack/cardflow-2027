@@ -1,12 +1,10 @@
-import 'dart:io';
-import 'dart:typed_data';
-
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
 
 import '../core/theme/app_theme.dart';
 import '../providers/app_state_provider.dart';
 import '../services/excel_parser_service.dart';
+import '../services/sync/local_folder_bridge.dart';
 
 class SectionCard extends StatelessWidget {
   const SectionCard({
@@ -359,12 +357,8 @@ class _UploadDropBannerState extends State<UploadDropBanner> {
             final rawFiles = <RawUploadFile>[];
             for (final xf in details.files) {
               try {
-                Uint8List bytes;
-                if (xf.path.isNotEmpty && File(xf.path).existsSync()) {
-                  bytes = await File(xf.path).readAsBytes();
-                } else {
-                  bytes = await xf.readAsBytes();
-                }
+                final fromPath = await readFilePathBytes(xf.path);
+                final bytes = fromPath ?? await xf.readAsBytes();
                 rawFiles.add(RawUploadFile(name: xf.name, bytes: bytes));
               } catch (_) {}
             }

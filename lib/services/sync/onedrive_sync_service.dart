@@ -1,25 +1,24 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
-import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/utils/web_bridge.dart';
 import '../../models/sync_envelope.dart';
+import 'local_folder_bridge.dart';
 import 'sync_backend.dart';
 
-/// Cross-platform Microsoft OneDrive real-time sync service for iPhone, iPad, and Windows.
+/// Cross-platform Microsoft OneDrive real-time sync service for Web PWA, iPhone, iPad, and Windows.
 ///
-/// Supports two modes seamlessly:
-/// 1) Microsoft Graph API (OAuth2 PKCE + AppFolder + ETag real-time polling + instant push)
-///    -> Works identically across iPhone, iPad, and Windows with personal Microsoft accounts.
-/// 2) Windows local OneDrive sync folder watcher (`Directory.watch()`)
-///    -> Zero-configuration instant sync on Windows PCs without Azure Client ID.
+/// Stores data strictly in the user's OWN OneDrive AppFolder (`approot:/cardflow_2027_state.json`):
+/// 1) Web PWA: OAuth2 Authorization Code + PKCE (`S256`) browser redirect flow (SPA, zero backend).
+/// 2) Windows / iOS / iPadOS: OAuth2 PKCE + desktop loopback / mobile custom URI + Windows folder watcher.
+/// 3) Real-time sync: Lightweight `ETag` (`If-None-Match` -> 304) polling + instant debounced push.
 class OneDriveSyncService implements SyncBackend {
   static const String kSyncFileName = 'cardflow_2027_state.json';
   static const String kGraphAppRootFileUrl =
@@ -35,12 +34,13 @@ class OneDriveSyncService implements SyncBackend {
   static const String _kRefreshTokenKey = 'od_refresh_token_v1';
   static const String _kExpiresAtKey = 'od_expires_at_v1';
   static const String _kUserEmailKey = 'od_user_email_v1';
+  static const String _kPendingVerifierKey = 'od_pkce_verifier_v1';
 
   OneDriveSyncService({
     String clientId = '',
     String tenantId = 'consumers',
     String localFolderPath = '',
-    int pollIntervalSeconds = 20,
+    int pollIntervalSeconds = 15,
     http.Client? httpClient,
     FlutterSecureStorage? secureStorage,
     bool enableSecureStorage = true,
@@ -61,12 +61,10 @@ class OneDriveSyncService implements SyncBackend {
 
   final _remoteController = StreamController<SyncEnvelope>.broadcast();
   Timer? _pollTimer;
-  StreamSubscription<FileSystemEvent>? _dirWatchSub;
-  Timer? _watchDebounce;
+  StreamSubscription<String>? _localWatchSub;
   String? _lastETag;
   String? _lastWrittenHash;
   String? _pendingCodeVerifier;
-  HttpServer? _loopbackServer;
 
   @override
   SyncProviderType get type => SyncProviderType.oneDrive;
@@ -83,39 +81,27 @@ class OneDriveSyncService implements SyncBackend {
     if (pollIntervalSeconds != null) _pollIntervalSeconds = pollIntervalSeconds.clamp(5, 300);
   }
 
-  /// Auto-detects the default OneDrive folder on Windows.
-  static String? detectWindowsOneDriveFolder() {
-    if (kIsWeb) return null;
-    try {
-      if (Platform.isWindows) {
-        final env = Platform.environment;
-        final base = env['OneDriveConsumer'] ?? env['OneDrive'] ?? env['OneDriveCommercial'];
-        if (base != null && base.isNotEmpty && Directory(base).existsSync()) {
-          return p.join(base, 'CardFlow2027');
-        }
-      }
-    } catch (_) {}
-    return null;
-  }
-
   String? get resolvedLocalFolder {
     if (_localFolderPath.isNotEmpty) return _localFolderPath;
-    return detectWindowsOneDriveFolder();
+    return detectOneDriveLocalFolder();
   }
 
   bool get hasClientId => _clientId.isNotEmpty;
 
   String get redirectUri {
-    if (!kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux)) {
-      return kDesktopRedirectUri;
-    }
+    if (kIsWeb) return currentWebRedirectUri();
+    if (isNativeDesktop) return kDesktopRedirectUri;
     return kMobileRedirectUri;
   }
 
   Future<String?> _readSecret(String key) async {
+    if (kIsWeb) {
+      final sess = readWebSession(key);
+      if (sess != null && sess.isNotEmpty) return sess;
+    }
     if (_storage == null) return _memoryTokens[key];
     try {
-      return await _storage.read(key: key);
+      return await _storage.read(key: key) ?? _memoryTokens[key];
     } catch (_) {
       return _memoryTokens[key];
     }
@@ -123,6 +109,7 @@ class OneDriveSyncService implements SyncBackend {
 
   Future<void> _writeSecret(String key, String value) async {
     _memoryTokens[key] = value;
+    if (kIsWeb) writeWebSession(key, value);
     if (_storage == null) return;
     try {
       await _storage.write(key: key, value: value);
@@ -131,6 +118,7 @@ class OneDriveSyncService implements SyncBackend {
 
   Future<void> _deleteSecret(String key) async {
     _memoryTokens.remove(key);
+    if (kIsWeb) removeWebSession(key);
     if (_storage == null) return;
     try {
       await _storage.delete(key: key);
@@ -151,8 +139,7 @@ class OneDriveSyncService implements SyncBackend {
     return local != null && local.isNotEmpty;
   }
 
-  /// Generates PKCE verifier/challenge and opens Microsoft login in system browser.
-  /// On Windows/Desktop, automatically captures the callback via loopback HTTP server.
+  /// Generates PKCE verifier/challenge and starts Microsoft login across Web, Windows, and iOS/iPadOS.
   Future<String> startOAuthSignIn() async {
     if (!hasClientId) {
       throw StateError('Microsoft Entra ID(Azure) Client ID를 먼저 입력해 주세요.');
@@ -160,6 +147,8 @@ class OneDriveSyncService implements SyncBackend {
 
     final verifier = _generateCodeVerifier();
     _pendingCodeVerifier = verifier;
+    writeWebSession(_kPendingVerifierKey, verifier);
+
     final challenge = base64UrlEncode(sha256.convert(utf8.encode(verifier)).bytes)
         .replaceAll('=', '');
 
@@ -174,65 +163,39 @@ class OneDriveSyncService implements SyncBackend {
         'scope': kScopes,
         'code_challenge': challenge,
         'code_challenge_method': 'S256',
+        'state': 'onedrive',
       },
     );
 
-    if (!kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux)) {
-      await _loopbackServer?.close(force: true);
-      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, kDesktopLoopbackPort);
-      _loopbackServer = server;
+    if (kIsWeb) {
+      redirectBrowserTo(authUri.toString());
+      return 'WEB_REDIRECTING';
+    }
 
-      final codeCompleter = Completer<String>();
-      server.listen((req) async {
-        final code = req.uri.queryParameters['code'];
-        final err = req.uri.queryParameters['error_description'] ?? req.uri.queryParameters['error'];
-        req.response
-          ..statusCode = 200
-          ..headers.contentType = ContentType.html
-          ..write(
-            '<html><body style="font-family:sans-serif;text-align:center;padding:48px;">'
-            '<h2>CardFlow 2027 OneDrive 연결 완료</h2>'
-            '<p>이 브라우저 창을 닫고 앱으로 돌아가 주세요.</p>'
-            '</body></html>',
-          );
-        await req.response.close();
-        await server.close(force: true);
-        _loopbackServer = null;
-        if (!codeCompleter.isCompleted) {
-          if (code != null && code.isNotEmpty) {
-            codeCompleter.complete(code);
-          } else {
-            codeCompleter.completeError(StateError(err ?? 'OneDrive 인증이 취소되었습니다.'));
-          }
-        }
-      });
-
-      await launchUrl(authUri, mode: LaunchMode.externalApplication);
-      final code = await codeCompleter.future.timeout(
-        const Duration(minutes: 3),
-        onTimeout: () async {
-          await _loopbackServer?.close(force: true);
-          _loopbackServer = null;
-          throw TimeoutException('OneDrive 로그인 대기 시간이 초과되었습니다.');
+    if (isNativeDesktop) {
+      final code = await waitForDesktopLoopbackCode(
+        port: kDesktopLoopbackPort,
+        providerDisplayName: 'OneDrive',
+        launchBrowser: () async {
+          await launchUrl(authUri, mode: LaunchMode.externalApplication);
         },
       );
       await completeOAuthWithCode(code);
       return (await getSignedInUserEmail()) ?? 'Microsoft 계정';
     }
 
-    // Mobile (iPhone/iPad): open system browser; app receives callback URL or user pastes code
     await launchUrl(authUri, mode: LaunchMode.externalApplication);
     return 'BROWSER_LAUNCHED';
   }
 
-  /// Completes OAuth2 PKCE token exchange with the authorization code (mobile or desktop).
+  /// Completes OAuth2 PKCE token exchange with the authorization code (Web, Desktop, or Mobile).
   Future<void> completeOAuthWithCode(String codeOrUrl) async {
     var code = codeOrUrl.trim();
     if (code.contains('code=')) {
       final parsed = Uri.tryParse(code);
       code = parsed?.queryParameters['code'] ?? code;
     }
-    final verifier = _pendingCodeVerifier;
+    final verifier = _pendingCodeVerifier ?? readWebSession(_kPendingVerifierKey);
     if (verifier == null || verifier.isEmpty) {
       throw StateError('먼저 OneDrive 로그인을 시작해 주세요.');
     }
@@ -254,6 +217,7 @@ class OneDriveSyncService implements SyncBackend {
     if (resp.statusCode != 200) {
       throw StateError('OneDrive 토큰 발급 실패 (${resp.statusCode}): ${resp.body}');
     }
+    removeWebSession(_kPendingVerifierKey);
     final data = jsonDecode(resp.body) as Map<String, dynamic>;
     await _storeTokens(data);
     await _fetchUserProfile();
@@ -264,6 +228,7 @@ class OneDriveSyncService implements SyncBackend {
     await _deleteSecret(_kRefreshTokenKey);
     await _deleteSecret(_kExpiresAtKey);
     await _deleteSecret(_kUserEmailKey);
+    removeWebSession(_kPendingVerifierKey);
     _lastETag = null;
   }
 
@@ -315,8 +280,8 @@ class OneDriveSyncService implements SyncBackend {
       );
       if (resp.statusCode == 200) {
         final data = jsonDecode(resp.body) as Map<String, dynamic>;
-        final email = (data['userPrincipalName'] ?? data['mail'] ?? data['displayName'] ?? '')
-            .toString();
+        final email =
+            (data['userPrincipalName'] ?? data['mail'] ?? data['displayName'] ?? '').toString();
         if (email.isNotEmpty) {
           await _writeSecret(_kUserEmailKey, email);
         }
@@ -326,22 +291,16 @@ class OneDriveSyncService implements SyncBackend {
 
   @override
   Future<SyncEnvelope?> pull() async {
-    // 1) Prefer Microsoft Graph API when signed in (works across iPhone, iPad, Windows)
     final token = await _getValidAccessToken();
     if (token != null) {
       return _pullViaGraph(token);
     }
 
-    // 2) Fallback: Windows local OneDrive folder
-    final file = _resolveLocalFile();
-    if (file == null || !await file.exists()) return null;
-    try {
-      final raw = await file.readAsString();
-      if (raw.trim().isEmpty) return null;
-      return _decodeEnvelope(raw);
-    } catch (_) {
-      return null;
-    }
+    final folder = resolvedLocalFolder;
+    if (folder == null || folder.isEmpty) return null;
+    final raw = await readLocalSyncFile(folder, kSyncFileName);
+    if (raw == null) return null;
+    return _decodeEnvelope(raw);
   }
 
   Future<SyncEnvelope?> _pullViaGraph(String token, {bool useETag = false}) async {
@@ -372,10 +331,9 @@ class OneDriveSyncService implements SyncBackend {
     }
 
     _lastETag = newETag;
-    final bodyText = utf8.decode(contentResp.bodyBytes);
     final hash = sha256.convert(contentResp.bodyBytes).toString();
     if (useETag && hash == _lastWrittenHash) return null;
-    return _decodeEnvelope(bodyText);
+    return _decodeEnvelope(utf8.decode(contentResp.bodyBytes));
   }
 
   @override
@@ -403,13 +361,9 @@ class OneDriveSyncService implements SyncBackend {
       } catch (_) {}
     }
 
-    // Also write to Windows local OneDrive folder if configured/available
-    final file = _resolveLocalFile();
-    if (file != null) {
-      await file.parent.create(recursive: true);
-      final tmp = File('${file.path}.tmp');
-      await tmp.writeAsString(jsonStr, flush: true);
-      await tmp.rename(file.path);
+    final folder = resolvedLocalFolder;
+    if (folder != null && folder.isNotEmpty) {
+      await writeLocalSyncFile(folder, kSyncFileName, jsonStr);
     } else if (token == null) {
       throw StateError('OneDrive 계정에 로그인하거나 로컬 OneDrive 폴더를 지정해 주세요.');
     }
@@ -432,49 +386,23 @@ class OneDriveSyncService implements SyncBackend {
         if (remote != null && !_remoteController.isClosed) {
           _remoteController.add(remote);
         }
-      } catch (_) {
-        // Silent retry on next poll tick (offline-first)
-      }
+      } catch (_) {}
     });
   }
 
   void _startLocalFolderWatch() {
-    if (_dirWatchSub != null) return;
+    if (_localWatchSub != null) return;
     final folder = resolvedLocalFolder;
     if (folder == null || folder.isEmpty) return;
 
-    final dir = Directory(folder);
-    try {
-      if (!dir.existsSync()) dir.createSync(recursive: true);
-      _dirWatchSub = dir.watch(events: FileSystemEvent.all).listen(
-        (event) {
-          final matchesTarget = event.path.endsWith(kSyncFileName) ||
-              (event is FileSystemMoveEvent && (event.destination?.endsWith(kSyncFileName) ?? false));
-          if (!matchesTarget) return;
-          _watchDebounce?.cancel();
-          _watchDebounce = Timer(const Duration(milliseconds: 300), () async {
-            final file = File(p.join(folder, kSyncFileName));
-            if (!await file.exists()) return;
-            try {
-              final raw = await file.readAsString();
-              final hash = sha256.convert(utf8.encode(raw)).toString();
-              if (hash == _lastWrittenHash) return;
-              final env = _decodeEnvelope(raw);
-              if (env != null && !_remoteController.isClosed) {
-                _remoteController.add(env);
-              }
-            } catch (_) {}
-          });
-        },
-        onError: (_) {},
-      );
-    } catch (_) {}
-  }
-
-  File? _resolveLocalFile() {
-    final folder = resolvedLocalFolder;
-    if (folder == null || folder.isEmpty) return null;
-    return File(p.join(folder, kSyncFileName));
+    _localWatchSub = watchLocalSyncFile(folder, kSyncFileName).listen((raw) {
+      final hash = sha256.convert(utf8.encode(raw)).toString();
+      if (hash == _lastWrittenHash) return;
+      final env = _decodeEnvelope(raw);
+      if (env != null && !_remoteController.isClosed) {
+        _remoteController.add(env);
+      }
+    });
   }
 
   SyncEnvelope? _decodeEnvelope(String raw) {
@@ -496,9 +424,7 @@ class OneDriveSyncService implements SyncBackend {
   @override
   Future<void> dispose() async {
     _pollTimer?.cancel();
-    _watchDebounce?.cancel();
-    await _dirWatchSub?.cancel();
-    await _loopbackServer?.close(force: true);
+    await _localWatchSub?.cancel();
     await _remoteController.close();
     _http.close();
   }

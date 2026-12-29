@@ -1,0 +1,35 @@
+{
+    "name": "CardFlow 2027 — 카드 분석 & 2027 목돈 플래너",
+    "short_name": "CardFlow 2027",
+    "start_url": ".",
+    "display": "standalone",
+    "background_color": "#F4F6FA",
+    "theme_color": "#3182F6",
+    "description": "카드 이용내역 분석 · 2027 목돈 플래너 · 통장 입금 관리 (Google Drive & OneDrive 전용 실시간 동기화)",
+    "orientation": "any",
+    "prefer_related_applications": false,
+    "icons": [
+        {
+            "src": "icons/Icon-192.png",
+            "sizes": "192x192",
+            "type": "image/png"
+        },
+        {
+            "src": "icons/Icon-512.png",
+            "sizes": "512x512",
+            "type": "image/png"
+        },
+        {
+            "src": "icons/Icon-maskable-192.png",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "maskable"
+        },
+        {
+            "src": "icons/Icon-maskable-512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "maskable"
+        }
+    ]
+}

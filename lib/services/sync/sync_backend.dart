@@ -1,6 +1,6 @@
 import '../../models/sync_envelope.dart';
 
-enum SyncProviderType { iCloud, oneDrive, firebase }
+enum SyncProviderType { googleDrive, oneDrive, iCloud, firebase }
 
 enum SyncConnectionState {
   disabled,
@@ -46,7 +46,7 @@ class ProviderSyncStatus {
   }
 }
 
-/// Unified sync interface implemented by iCloud, OneDrive, and optional Firebase backends.
+/// Unified sync interface implemented by Google Drive, OneDrive, iCloud, and optional Firebase.
 abstract class SyncBackend {
   SyncProviderType get type;
   Future<bool> isAvailable();

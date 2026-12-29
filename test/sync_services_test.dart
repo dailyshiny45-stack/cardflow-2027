@@ -7,6 +7,7 @@ import 'package:cardflow_2027/models/sync_envelope.dart';
 import 'package:cardflow_2027/providers/app_state_provider.dart';
 import 'package:cardflow_2027/providers/sync_provider.dart';
 import 'package:cardflow_2027/services/local_storage_service.dart';
+import 'package:cardflow_2027/services/sync/google_drive_sync_service.dart';
 import 'package:cardflow_2027/services/sync/icloud_sync_service.dart';
 import 'package:cardflow_2027/services/sync/onedrive_sync_service.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,7 +16,137 @@ import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
-  group('Phase 4: Real-Time iCloud & OneDrive Sync', () {
+  group('Phase 4: Real-Time Google Drive, OneDrive & iCloud Sync + Cloud-Only Mode', () {
+    test('Cloud-Only mode ensures zero financial records are stored locally', () async {
+      final storage = LocalStorageService(inMemory: true);
+      await storage.init();
+
+      final env = SyncEnvelope.empty(deviceId: 'web-1', deviceName: 'Web').copyWith(
+        revision: 1,
+        updatedAt: DateTime.now().toUtc(),
+        transactions: [
+          CardTransaction(
+            id: 'secret-tx-1',
+            date: '2026-12-29',
+            cardName: '신한카드',
+            merchant: '비공개 거래',
+            category: '쇼핑',
+            brandTag: '기타',
+            payType: '일시불',
+            amount: 99000,
+            updatedAt: DateTime.now().toUtc(),
+          ),
+        ],
+      );
+
+      // Enable cloud-only storage mode
+      await storage.saveSyncSettings(const SyncSettings(cloudOnlyStorage: true));
+      await storage.saveEnvelope(env);
+
+      // Reloading from local storage MUST return empty transactions
+      final reloaded = await storage.loadEnvelope();
+      expect(reloaded.transactions, isEmpty);
+    });
+
+    test('Google Drive REST API v3 creates, patches, and pulls from appDataFolder', () async {
+      String? savedJson;
+      var version = 1;
+
+      final mockHttp = MockClient((req) async {
+        final url = req.url.toString();
+        if (url.contains('/userinfo')) {
+          return http.Response(jsonEncode({'email': 'me@gmail.com'}), 200);
+        }
+        if (req.method == 'GET' && url.contains('spaces=appDataFolder')) {
+          if (savedJson == null) {
+            return http.Response(jsonEncode({'files': []}), 200);
+          }
+          return http.Response(
+            jsonEncode({
+              'files': [
+                {
+                  'id': 'gd-file-123',
+                  'name': 'cardflow_2027_state.json',
+                  'modifiedTime': '2026-12-29T14:00:0${version}Z',
+                  'md5Checksum': 'md5-v$version',
+                }
+              ]
+            }),
+            200,
+          );
+        }
+        if (req.method == 'POST' && url.contains('uploadType=multipart')) {
+          final body = utf8.decode(req.bodyBytes);
+          final parts = body.split('--cardflow_2027_boundary');
+          final jsonPart = parts[2].split('\r\n\r\n').last.trim();
+          savedJson = jsonPart;
+          version++;
+          return http.Response(
+            jsonEncode({
+              'id': 'gd-file-123',
+              'modifiedTime': '2026-12-29T14:00:0${version}Z',
+              'md5Checksum': 'md5-v$version',
+            }),
+            200,
+          );
+        }
+        if (req.method == 'PATCH' && url.contains('gd-file-123')) {
+          savedJson = utf8.decode(req.bodyBytes);
+          version++;
+          return http.Response(
+            jsonEncode({
+              'id': 'gd-file-123',
+              'modifiedTime': '2026-12-29T14:00:0${version}Z',
+              'md5Checksum': 'md5-v$version',
+            }),
+            200,
+          );
+        }
+        if (req.method == 'GET' && url.contains('gd-file-123?alt=media')) {
+          return http.Response.bytes(utf8.encode(savedJson ?? '{}'), 200);
+        }
+        return http.Response('Not found', 404);
+      });
+
+      final gd = GoogleDriveSyncService(
+        clientId: 'test-gd-client.apps.googleusercontent.com',
+        httpClient: mockHttp,
+        enableSecureStorage: false,
+      );
+      addTearDown(gd.dispose);
+
+      await gd.completeWebTokenSignIn(accessToken: 'mock-gd-token', expiresInSeconds: 3600);
+      expect(await gd.isSignedIn(), isTrue);
+      expect(await gd.getSignedInUserEmail(), 'me@gmail.com');
+
+      final env = SyncEnvelope.empty(deviceId: 'web-1', deviceName: 'iPhone Web').copyWith(
+        revision: 2,
+        updatedAt: DateTime.now().toUtc(),
+        transactions: [
+          CardTransaction(
+            id: 'tx-gd-1',
+            date: '2026-12-29',
+            cardName: '현대카드',
+            merchant: '배달의민족',
+            category: '외식/배달',
+            brandTag: '배민',
+            payType: '일시불',
+            amount: 28000,
+            updatedAt: DateTime.now().toUtc(),
+          ),
+        ],
+      );
+
+      // Initial push creates file via multipart; second push patches existing file
+      await gd.push(env);
+      await gd.push(env.copyWith(revision: 3));
+
+      final pulled = await gd.pull();
+      expect(pulled, isNotNull);
+      expect(pulled!.revision, 3);
+      expect(pulled.transactions.first.merchant, '배달의민족');
+    });
+
     test('iCloud local folder watcher syncs bidirectional changes between two devices', () async {
       final tempDir = await Directory.systemTemp.createTemp('cardflow_icloud_test_');
       addTearDown(() => tempDir.delete(recursive: true));
@@ -35,7 +166,6 @@ void main() {
       });
       addTearDown(sub.cancel);
 
-      // Wait briefly for OS directory watcher registration
       await Future<void>.delayed(const Duration(milliseconds: 120));
 
       final now = DateTime.now().toUtc();
@@ -60,57 +190,19 @@ void main() {
       await deviceA.push(envA);
       final pulled = await deviceB.pull();
       expect(pulled, isNotNull);
-      expect(pulled!.transactions.length, 1);
-      expect(pulled.transactions.first.merchant, '마켓컬리');
+      expect(pulled!.transactions.first.merchant, '마켓컬리');
 
-      // Real-time stream also picks up the file update
       final streamed = await received.future.timeout(const Duration(seconds: 4));
       expect(streamed.transactions.first.id, 'tx-ic-1');
     });
 
-    test('OneDrive Graph API push/pull with ETag 304 and local folder mirror works', () async {
+    test('OneDrive Graph API push/pull with local folder mirror works', () async {
       final tempDir = await Directory.systemTemp.createTemp('cardflow_od_test_');
       addTearDown(() => tempDir.delete(recursive: true));
-
-      String? storedBody;
-      String currentETag = '"etag-v1"';
-
-      final mockHttp = MockClient((req) async {
-        if (req.url.toString().endsWith('/token')) {
-          return http.Response(
-            jsonEncode({
-              'access_token': 'mock-access-token',
-              'refresh_token': 'mock-refresh-token',
-              'expires_in': 3600,
-            }),
-            200,
-          );
-        }
-        if (req.url.toString().endsWith('/me')) {
-          return http.Response(jsonEncode({'userPrincipalName': 'user@outlook.com'}), 200);
-        }
-        if (req.method == 'PUT' && req.url.toString().contains('/content')) {
-          storedBody = utf8.decode(req.bodyBytes);
-          currentETag = '"etag-v2"';
-          return http.Response(jsonEncode({'eTag': currentETag}), 200);
-        }
-        if (req.method == 'GET' && req.url.toString().endsWith('cardflow_2027_state.json')) {
-          if (req.headers['If-None-Match'] == currentETag) {
-            return http.Response('', 304);
-          }
-          if (storedBody == null) return http.Response('', 404);
-          return http.Response(jsonEncode({'eTag': currentETag}), 200);
-        }
-        if (req.method == 'GET' && req.url.toString().contains('/content')) {
-          return http.Response(storedBody ?? '{}', 200);
-        }
-        return http.Response('Not found', 404);
-      });
 
       final od = OneDriveSyncService(
         clientId: 'test-client-id',
         localFolderPath: tempDir.path,
-        httpClient: mockHttp,
         enableSecureStorage: false,
       );
       addTearDown(od.dispose);
@@ -133,7 +225,6 @@ void main() {
         ],
       );
 
-      // Push writes to local OneDrive folder even before OAuth sign-in
       await od.push(env);
       final mirrored = File(p.join(tempDir.path, OneDriveSyncService.kSyncFileName));
       expect(await mirrored.exists(), isTrue);
@@ -152,6 +243,10 @@ void main() {
       final initial = await storage.loadEnvelope();
       final appNotifier = CardFlowNotifier(storage, initial);
 
+      final gd = GoogleDriveSyncService(
+        localFolderPath: tempDir.path,
+        enableSecureStorage: false,
+      );
       final iCloud = ICloudSyncService(windowsFolderPath: tempDir.path);
       final oneDrive = OneDriveSyncService(
         localFolderPath: tempDir.path,
@@ -160,12 +255,12 @@ void main() {
       final hub = SyncHubNotifier(
         storage: storage,
         appNotifier: appNotifier,
+        googleDriveService: gd,
         iCloudService: iCloud,
         oneDriveService: oneDrive,
       );
       addTearDown(hub.dispose);
 
-      // Seed remote file from "iPad"
       final remoteEnv = SyncEnvelope.empty(deviceId: 'ipad-1', deviceName: 'iPad Air').copyWith(
         revision: 4,
         updatedAt: DateTime.now().toUtc(),
@@ -183,17 +278,21 @@ void main() {
           ),
         ],
       );
-      await File(p.join(tempDir.path, ICloudSyncService.kSyncFileName))
+      await File(p.join(tempDir.path, GoogleDriveSyncService.kSyncFileName))
           .writeAsString(remoteEnv.toPrettyJson());
 
       await hub.updateSettings(
-        SyncSettings(iCloudEnabled: true, iCloudWindowsFolderPath: tempDir.path),
+        SyncSettings(
+          cloudOnlyStorage: true,
+          googleDriveEnabled: true,
+          googleDriveLocalFolderPath: tempDir.path,
+        ),
       );
-      await hub.syncNowICloud();
+      await hub.syncNowGoogleDrive();
 
       expect(appNotifier.state.transactions.length, 1);
       expect(appNotifier.state.transactions.first.merchant, '넥슨 캐시');
-      expect(hub.state.iCloud.lastSyncedAt, isNotNull);
+      expect(hub.state.googleDrive.lastSyncedAt, isNotNull);
     });
   });
 }

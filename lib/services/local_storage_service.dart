@@ -1,93 +1,119 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/utils/web_bridge.dart';
 import '../models/sync_envelope.dart';
 
 class SyncSettings {
   const SyncSettings({
-    this.iCloudEnabled = false,
-    this.iCloudWindowsFolderPath = '',
+    this.cloudOnlyStorage = kIsWeb,
+    this.googleDriveEnabled = false,
+    this.googleDriveClientId = '',
+    this.googleDriveLocalFolderPath = '',
     this.oneDriveEnabled = false,
     this.oneDriveClientId = '',
     this.oneDriveTenantId = 'consumers',
     this.oneDriveLocalFolderPath = '',
-    this.firebaseEnabled = false,
+    this.iCloudEnabled = false,
+    this.iCloudWindowsFolderPath = '',
     this.autoSyncOnEdit = true,
-    this.pollIntervalSeconds = 20,
+    this.pollIntervalSeconds = 15,
   });
 
-  final bool iCloudEnabled;
-  final String iCloudWindowsFolderPath;
+  /// When true, CardFlow NEVER saves financial records to local browser/device storage;
+  /// data lives strictly in Google Drive / OneDrive only.
+  final bool cloudOnlyStorage;
+
+  final bool googleDriveEnabled;
+  final String googleDriveClientId;
+  final String googleDriveLocalFolderPath;
+
   final bool oneDriveEnabled;
   final String oneDriveClientId;
   final String oneDriveTenantId;
   final String oneDriveLocalFolderPath;
-  final bool firebaseEnabled;
+
+  final bool iCloudEnabled;
+  final String iCloudWindowsFolderPath;
+
   final bool autoSyncOnEdit;
   final int pollIntervalSeconds;
 
   SyncSettings copyWith({
-    bool? iCloudEnabled,
-    String? iCloudWindowsFolderPath,
+    bool? cloudOnlyStorage,
+    bool? googleDriveEnabled,
+    String? googleDriveClientId,
+    String? googleDriveLocalFolderPath,
     bool? oneDriveEnabled,
     String? oneDriveClientId,
     String? oneDriveTenantId,
     String? oneDriveLocalFolderPath,
-    bool? firebaseEnabled,
+    bool? iCloudEnabled,
+    String? iCloudWindowsFolderPath,
     bool? autoSyncOnEdit,
     int? pollIntervalSeconds,
   }) {
     return SyncSettings(
-      iCloudEnabled: iCloudEnabled ?? this.iCloudEnabled,
-      iCloudWindowsFolderPath: iCloudWindowsFolderPath ?? this.iCloudWindowsFolderPath,
+      cloudOnlyStorage: cloudOnlyStorage ?? this.cloudOnlyStorage,
+      googleDriveEnabled: googleDriveEnabled ?? this.googleDriveEnabled,
+      googleDriveClientId: googleDriveClientId ?? this.googleDriveClientId,
+      googleDriveLocalFolderPath: googleDriveLocalFolderPath ?? this.googleDriveLocalFolderPath,
       oneDriveEnabled: oneDriveEnabled ?? this.oneDriveEnabled,
       oneDriveClientId: oneDriveClientId ?? this.oneDriveClientId,
       oneDriveTenantId: oneDriveTenantId ?? this.oneDriveTenantId,
       oneDriveLocalFolderPath: oneDriveLocalFolderPath ?? this.oneDriveLocalFolderPath,
-      firebaseEnabled: firebaseEnabled ?? this.firebaseEnabled,
+      iCloudEnabled: iCloudEnabled ?? this.iCloudEnabled,
+      iCloudWindowsFolderPath: iCloudWindowsFolderPath ?? this.iCloudWindowsFolderPath,
       autoSyncOnEdit: autoSyncOnEdit ?? this.autoSyncOnEdit,
       pollIntervalSeconds: pollIntervalSeconds ?? this.pollIntervalSeconds,
     );
   }
 
   Map<String, dynamic> toJson() => {
-        'iCloudEnabled': iCloudEnabled,
-        'iCloudWindowsFolderPath': iCloudWindowsFolderPath,
+        'cloudOnlyStorage': cloudOnlyStorage,
+        'googleDriveEnabled': googleDriveEnabled,
+        'googleDriveClientId': googleDriveClientId,
+        'googleDriveLocalFolderPath': googleDriveLocalFolderPath,
         'oneDriveEnabled': oneDriveEnabled,
         'oneDriveClientId': oneDriveClientId,
         'oneDriveTenantId': oneDriveTenantId,
         'oneDriveLocalFolderPath': oneDriveLocalFolderPath,
-        'firebaseEnabled': firebaseEnabled,
+        'iCloudEnabled': iCloudEnabled,
+        'iCloudWindowsFolderPath': iCloudWindowsFolderPath,
         'autoSyncOnEdit': autoSyncOnEdit,
         'pollIntervalSeconds': pollIntervalSeconds,
       };
 
   factory SyncSettings.fromJson(Map<String, dynamic> json) => SyncSettings(
-        iCloudEnabled: json['iCloudEnabled'] == true,
-        iCloudWindowsFolderPath: (json['iCloudWindowsFolderPath'] ?? '').toString(),
+        cloudOnlyStorage: json['cloudOnlyStorage'] is bool
+            ? json['cloudOnlyStorage'] as bool
+            : kIsWeb,
+        googleDriveEnabled: json['googleDriveEnabled'] == true,
+        googleDriveClientId: (json['googleDriveClientId'] ?? '').toString(),
+        googleDriveLocalFolderPath: (json['googleDriveLocalFolderPath'] ?? '').toString(),
         oneDriveEnabled: json['oneDriveEnabled'] == true,
         oneDriveClientId: (json['oneDriveClientId'] ?? '').toString(),
         oneDriveTenantId: (json['oneDriveTenantId'] ?? 'consumers').toString(),
         oneDriveLocalFolderPath: (json['oneDriveLocalFolderPath'] ?? '').toString(),
-        firebaseEnabled: json['firebaseEnabled'] == true,
+        iCloudEnabled: json['iCloudEnabled'] == true,
+        iCloudWindowsFolderPath: (json['iCloudWindowsFolderPath'] ?? '').toString(),
         autoSyncOnEdit: json['autoSyncOnEdit'] != false,
         pollIntervalSeconds: (json['pollIntervalSeconds'] is num)
             ? (json['pollIntervalSeconds'] as num).round().clamp(5, 300)
-            : 20,
+            : 15,
       );
 }
 
-/// Offline-first Hive storage service for iPhone, iPad, and Windows.
-/// Also supports in-memory mode for unit/widget tests.
+/// Cross-platform Hive storage service for Web, iOS, iPadOS, and Windows.
+/// Honors `cloudOnlyStorage`: when enabled, no financial envelope is ever persisted locally.
 class LocalStorageService {
   static const String _boxName = 'cardflow_2027_store';
   static const String _envelopeKey = 'envelope_v2';
   static const String _deviceIdKey = 'device_id';
-  static const String _syncSettingsKey = 'sync_settings_v1';
+  static const String _syncSettingsKey = 'sync_settings_v2';
 
   Box<String>? _box;
   final Map<String, String> _memoryFallback = {};
@@ -130,20 +156,18 @@ class LocalStorageService {
     return id;
   }
 
-  String resolveDeviceName() {
-    if (kIsWeb) return 'Web Browser';
-    try {
-      if (Platform.isIOS) return 'iPhone/iPad';
-      if (Platform.isWindows) return 'Windows PC (${Platform.localHostname})';
-      if (Platform.isMacOS) return 'Mac (${Platform.localHostname})';
-      if (Platform.isLinux) return 'Linux (${Platform.localHostname})';
-    } catch (_) {}
-    return 'CardFlow Device';
-  }
+  String resolveDeviceName() => resolvePlatformDeviceName();
 
   Future<SyncEnvelope> loadEnvelope() async {
     final deviceId = await getOrCreateDeviceId();
     final deviceName = resolveDeviceName();
+    final settings = loadSyncSettings();
+    if (settings.cloudOnlyStorage) {
+      // Cloud-Only mode: ensure no local financial records exist; cloud pull hydrates on startup
+      await clearEnvelope();
+      return SyncEnvelope.empty(deviceId: deviceId, deviceName: deviceName);
+    }
+
     final raw = _readRaw(_envelopeKey);
     if (raw.isEmpty) {
       return SyncEnvelope.empty(deviceId: deviceId, deviceName: deviceName);
@@ -157,13 +181,16 @@ class LocalStorageService {
           fallbackDeviceName: deviceName,
         );
       }
-    } catch (_) {
-      // Fallback to empty state if corrupted
-    }
+    } catch (_) {}
     return SyncEnvelope.empty(deviceId: deviceId, deviceName: deviceName);
   }
 
   Future<void> saveEnvelope(SyncEnvelope envelope) async {
+    if (loadSyncSettings().cloudOnlyStorage) {
+      // Cloud-Only mode: strictly never persist financial data locally
+      await clearEnvelope();
+      return;
+    }
     await _writeRaw(_envelopeKey, jsonEncode(envelope.toJson()));
   }
 
@@ -185,5 +212,8 @@ class LocalStorageService {
 
   Future<void> saveSyncSettings(SyncSettings settings) async {
     await _writeRaw(_syncSettingsKey, jsonEncode(settings.toJson()));
+    if (settings.cloudOnlyStorage) {
+      await clearEnvelope();
+    }
   }
 }
